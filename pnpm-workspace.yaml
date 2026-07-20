@@ -2,3 +2,6 @@ packages:
   - apps/*
   - packages/*
   - fixtures/demo-template/base
+
+onlyBuiltDependencies:
+  - better-sqlite3

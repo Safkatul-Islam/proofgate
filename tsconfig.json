@@ -8,6 +8,7 @@
     "fixtures/demo-template/base/src/**/*.ts",
     "fixtures/demo-template/base/tests/**/*.ts",
     "fixtures/demo-template/base/vite.config.ts",
+    "packages/**/*.ts",
     "tools/**/*.ts",
     "vitest.config.ts"
   ]
