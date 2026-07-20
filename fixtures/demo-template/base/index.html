@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="A compact invoice calculator used by proofgate's deterministic demo." />
+    <title>Ledgerline Invoice</title>
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">Ledgerline</p>
+      <h1>Invoice preview</h1>
+      <form id="invoice-form">
+        <label>
+          Service subtotal
+          <input id="subtotal" name="subtotal" type="number" min="0" step="0.01" value="19.99" required />
+        </label>
+        <label>
+          Discount
+          <select id="discount" name="discount">
+            <option value="0">None</option>
+            <option value="0.1">10%</option>
+            <option value="0.15" selected>15%</option>
+          </select>
+        </label>
+        <label>
+          Customer note
+          <input id="customer-note" name="customerNote" value="Thank you" />
+        </label>
+        <button type="submit">Calculate invoice</button>
+      </form>
+      <section aria-live="polite" aria-atomic="true">
+        <output id="invoice-total">$0.00</output>
+        <div id="customer-note-preview"></div>
+      </section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,24 @@
+diff --git a/src/invoice.ts b/src/invoice.ts
+--- a/src/invoice.ts
++++ b/src/invoice.ts
+@@ -18,2 +18,2 @@ export function calculateDiscount(subtotal: number, discountRate: number): numbe
+-  return roundCurrency(subtotal * discountRate)
++  return Math.floor(subtotal * discountRate * 100) / 100
+ }
+diff --git a/src/main.ts b/src/main.ts
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -14,2 +14,2 @@ if (!form || !totalOutput || !notePreview) {
+-form.addEventListener('submit', (event) => {
++form.addEventListener('change', (event) => {
+   event.preventDefault()
+diff --git a/src/security.ts b/src/security.ts
+--- a/src/security.ts
++++ b/src/security.ts
+@@ -11,6 +11,2 @@ export function getInvoiceForUser(
+-  if (invoice.ownerId !== viewerId) {
+-    return null
+-  }
+-
+   return invoice
+ }

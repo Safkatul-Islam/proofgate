@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "vitest/globals"]
+  },
+  "include": [
+    "fixtures/demo-template/base/src/**/*.ts",
+    "fixtures/demo-template/base/tests/**/*.ts",
+    "fixtures/demo-template/base/vite.config.ts",
+    "tools/**/*.ts",
+    "vitest.config.ts"
+  ]
+}

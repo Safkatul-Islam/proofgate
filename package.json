@@ -1,0 +1,26 @@
+{
+  "name": "proofgate",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Evidence-first autonomous release gating for pull requests.",
+  "packageManager": "pnpm@10.33.2",
+  "engines": {
+    "node": ">=24.11.0 <25",
+    "pnpm": "10.33.2"
+  },
+  "scripts": {
+    "build": "pnpm --filter @proofgate/demo-invoice build",
+    "seed:demo": "tsx tools/seed-demo.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "verify:fixture": "tsx tools/verify-fixture.ts"
+  },
+  "devDependencies": {
+    "@types/node": "26.1.1",
+    "tsx": "4.23.1",
+    "typescript": "7.0.2",
+    "vite": "8.1.5",
+    "vitest": "4.1.10"
+  }
+}
