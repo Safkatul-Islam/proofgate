@@ -10,4 +10,4 @@ The fixture intentionally provides five investigation surfaces for later milesto
 4. **Pre-existing defect:** a zero balance can receive the minimum late fee on both refs.
 5. **Safe false-positive surface:** customer-note HTML uses an HTML sink only after entity escaping.
 
-The app's existing tests stay green on both refs. P0B introduces separate reproduction artifacts to prove or reject each hypothesis without weakening or modifying those tests.
+The app's existing tests stay green on both refs. P0B includes separate reproduction artifacts for the correctness regression, pre-existing defect, and safe false-positive surface without weakening or modifying those tests. The security and browser surfaces remain available for later agent milestones.

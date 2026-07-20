@@ -1,0 +1,7 @@
+diff --git a/src/invoice.ts b/src/invoice.ts
+--- a/src/invoice.ts
++++ b/src/invoice.ts
+@@ -18,2 +18,2 @@ export function calculateDiscount(subtotal: number, discountRate: number): numbe
+-  return Math.floor(subtotal * discountRate * 100) / 100
++  return roundCurrency(subtotal * discountRate)
+ }

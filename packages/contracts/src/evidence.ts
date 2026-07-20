@@ -53,3 +53,28 @@ export const FindingEvidenceSchema = z.strictObject({
   remainingUncertainty: z.string(),
 })
 export type FindingEvidence = z.infer<typeof FindingEvidenceSchema>
+
+export const RunStatusSchema = z.enum(['running', 'completed', 'failed'])
+export type RunStatus = z.infer<typeof RunStatusSchema>
+
+export const RunRecordSchema = z.strictObject({
+  id: z.string().min(1),
+  projectName: z.string().min(1),
+  repositoryPath: z.string().min(1),
+  baseSha: z.string().length(40),
+  prSha: z.string().length(40),
+  patchedSha: z.string().length(40).nullable(),
+  status: RunStatusSchema,
+  startedAt: z.string().datetime(),
+  finishedAt: z.string().datetime().nullable(),
+})
+export type RunRecord = z.infer<typeof RunRecordSchema>
+
+export const EvidenceEventSchema = z.strictObject({
+  sequence: z.number().int().positive(),
+  runId: z.string().min(1),
+  type: z.string().min(1),
+  payload: z.record(z.string(), z.unknown()),
+  createdAt: z.string().datetime(),
+})
+export type EvidenceEvent = z.infer<typeof EvidenceEventSchema>

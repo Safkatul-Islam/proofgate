@@ -1,5 +1,6 @@
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { runCommandOrThrow } from './command.ts'
 import {
   assertDemoRepositoryPath,
@@ -34,7 +35,7 @@ async function git(args: readonly string[]): Promise<string> {
   return result.stdout.trim()
 }
 
-async function seedDemoRepository(): Promise<DemoManifest> {
+export async function seedDemoRepository(): Promise<DemoManifest> {
   const demoRepository = assertDemoRepositoryPath(DEMO_REPOSITORY_ROOT)
 
   await mkdir(RUNTIME_ROOT, { recursive: true })
@@ -92,5 +93,8 @@ async function seedDemoRepository(): Promise<DemoManifest> {
   return manifest
 }
 
-const manifest = await seedDemoRepository()
-process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`)
+const entryPath = process.argv[1]
+if (entryPath && import.meta.url === pathToFileURL(entryPath).href) {
+  const manifest = await seedDemoRepository()
+  process.stdout.write(`${JSON.stringify(manifest, null, 2)}\n`)
+}
