@@ -1,0 +1,72 @@
+# Dependencies and package-manager state
+node_modules/
+.pnpm-store/
+.pnp.*
+
+# Environment files and local secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Build, test, and coverage output
+dist/
+build/
+coverage/
+.vite/
+.turbo/
+*.tsbuildinfo
+playwright-report/
+blob-report/
+test-results/
+
+# proofgate runtime repositories, worktrees, evidence, and databases
+.proofgate/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite-journal
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+
+# Logs, caches, and temporary files
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.cache/
+.tmp/
+tmp/
+temp/
+*.tmp
+*.temp
+
+# Local deployment state
+.vercel/
+.netlify/
+
+# Editor and operating-system files
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
+*~
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Tool-specific local state
+.codex/
+.claude/
