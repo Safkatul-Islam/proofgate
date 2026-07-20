@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { SeveritySchema } from './evidence.ts'
 import { SafeRelativePathSchema } from './reproduction.ts'
 
 export const AgentRoleSchema = z.enum([
@@ -11,9 +12,6 @@ export type AgentRole = z.infer<typeof AgentRoleSchema>
 
 export const AgentRunStatusSchema = z.enum(['running', 'completed', 'failed'])
 export type AgentRunStatus = z.infer<typeof AgentRunStatusSchema>
-
-export const SeveritySchema = z.enum(['low', 'medium', 'high', 'critical'])
-export type Severity = z.infer<typeof SeveritySchema>
 
 export const ChangedComponentSchema = z.strictObject({
   path: SafeRelativePathSchema,

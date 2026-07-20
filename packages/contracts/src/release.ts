@@ -8,6 +8,14 @@ export const ReleaseRecommendationSchema = z.enum([
 ])
 export type ReleaseRecommendation = z.infer<typeof ReleaseRecommendationSchema>
 
+export const ReleaseDecisionSchema = z.strictObject({
+  runId: z.string().min(1),
+  recommendation: ReleaseRecommendationSchema,
+  summary: z.string().min(1).max(1_000),
+  createdAt: z.string().datetime(),
+})
+export type ReleaseDecision = z.infer<typeof ReleaseDecisionSchema>
+
 export function recommendRelease(
   verdicts: readonly CausalVerdict[],
 ): ReleaseRecommendation {

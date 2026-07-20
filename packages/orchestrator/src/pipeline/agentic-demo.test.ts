@@ -1,0 +1,218 @@
+import { randomUUID } from 'node:crypto'
+import { rm } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import type {
+  ChangeMap,
+  InvestigatorResult,
+  PatchProposal,
+  VerificationAssessment,
+} from '@proofgate/contracts'
+import { afterEach, describe, expect, it } from 'vitest'
+import { RUNTIME_ROOT } from '../../../../project.config.ts'
+import type { AgentCallResult, AgentGateway } from '../agents/types.ts'
+import { PROMPT_VERSIONS } from '../agents/prompts.ts'
+import { runAgenticDemo } from './agentic-demo.ts'
+
+const TESTS = {
+  'discount-rounding': `import { describe, expect, it } from 'vitest'
+import { calculateDiscount } from '../src/invoice.ts'
+describe('fractional discount rounding', () => {
+  it('rounds to the nearest cent', () => expect(calculateDiscount(19.99, 0.15)).toBe(3))
+})
+`,
+  'late-fee-zero-balance': `import { describe, expect, it } from 'vitest'
+import { calculateLateFee } from '../src/invoice.ts'
+describe('late fees on settled invoices', () => {
+  it('does not charge zero balances', () => expect(calculateLateFee(0, 30)).toBe(0))
+})
+`,
+  'safe-note-rendering': `import { describe, expect, it } from 'vitest'
+import { renderCustomerNote } from '../src/sanitize.ts'
+describe('customer note rendering', () => {
+  it('escapes markup', () => expect(renderCustomerNote('<img src=x>')).toContain('&lt;img'))
+})
+`,
+} as const
+
+class FakeAgentGateway implements AgentGateway {
+  maxActiveInvestigators = 0
+  private activeInvestigators = 0
+
+  async withWorkflowTrace<T>(_runId: string, operation: () => Promise<T>): Promise<T> {
+    return await operation()
+  }
+
+  async mapChanges(): Promise<AgentCallResult<ChangeMap>> {
+    return this.result('change_mapper', PROMPT_VERSIONS.changeMapper, {
+      summary: 'Invoice behavior and note rendering need bounded correctness checks.',
+      components: [
+        { path: 'src/invoice.ts', reason: 'Currency calculation changed.' },
+        { path: 'src/main.ts', reason: 'Form event handling changed.' },
+        { path: 'src/security.ts', reason: 'Access behavior changed.' },
+      ],
+      investigationTasks: [
+        {
+          id: 'discount-rounding-task',
+          title: 'Discount rounding',
+          hypothesis: 'Fractional discounts are rounded down.',
+          targetFiles: ['src/invoice.ts'],
+          priority: 'high',
+        },
+        {
+          id: 'late-fee-task',
+          title: 'Zero-balance late fee',
+          hypothesis: 'An adjacent invoice invariant may already be broken.',
+          targetFiles: ['src/invoice.ts'],
+          priority: 'medium',
+        },
+        {
+          id: 'safe-note-task',
+          title: 'Customer note escaping',
+          hypothesis: 'A plausible HTML handling concern may be safe.',
+          targetFiles: ['src/main.ts'],
+          priority: 'low',
+        },
+      ],
+    })
+  }
+
+  async investigate(input: Parameters<AgentGateway['investigate']>[0]) {
+    this.activeInvestigators += 1
+    this.maxActiveInvestigators = Math.max(
+      this.maxActiveInvestigators,
+      this.activeInvestigators,
+    )
+    try {
+      await new Promise((complete) => setTimeout(complete, 20))
+      const outputs: Record<string, InvestigatorResult> = {
+        'discount-rounding-task': {
+          taskId: input.task.id,
+          severity: 'high',
+          confidence: 95,
+          reproduction: {
+            id: 'discount-rounding',
+            claim: 'The pull request rounds fractional discounts down instead of to the nearest cent.',
+            affectedFiles: ['src/invoice.ts'],
+            testContent: TESTS['discount-rounding'],
+          },
+          rationale: 'A fractional-cent input distinguishes floor from nearest-cent rounding.',
+        },
+        'late-fee-task': {
+          taskId: input.task.id,
+          severity: 'medium',
+          confidence: 90,
+          reproduction: {
+            id: 'late-fee-zero-balance',
+            claim: 'Settled invoices can receive a minimum late fee.',
+            affectedFiles: ['src/invoice.ts'],
+            testContent: TESTS['late-fee-zero-balance'],
+          },
+          rationale: 'A zero balance should not accrue a fee.',
+        },
+        'safe-note-task': {
+          taskId: input.task.id,
+          severity: 'low',
+          confidence: 60,
+          reproduction: {
+            id: 'safe-note-rendering',
+            claim: 'Customer notes reach an HTML sink without escaping.',
+            affectedFiles: ['src/main.ts', 'src/sanitize.ts'],
+            testContent: TESTS['safe-note-rendering'],
+          },
+          rationale: 'The sanitizer behavior determines whether the concern is reproducible.',
+        },
+      }
+      return this.result(
+        'correctness_investigator',
+        PROMPT_VERSIONS.investigator,
+        outputs[input.task.id]!,
+      )
+    } finally {
+      this.activeInvestigators -= 1
+    }
+  }
+
+  async proposePatch(input: Parameters<AgentGateway['proposePatch']>[0]) {
+    const invoice = input.files.find((file) => file.path === 'src/invoice.ts')
+    if (!invoice) {
+      throw new Error('Expected invoice source context')
+    }
+    const content = invoice.content.replace(
+      'return Math.floor(subtotal * discountRate * 100) / 100',
+      'return roundCurrency(subtotal * discountRate)',
+    )
+    const output: PatchProposal = {
+      findingIds: input.findings.map((finding) => finding.id),
+      summary: 'Restore nearest-cent discount rounding.',
+      edits: [{ path: invoice.path, expectedSha256: invoice.sha256, content }],
+      risks: ['The change is limited to the prior rounding implementation.'],
+    }
+    return this.result('patch_agent', PROMPT_VERSIONS.patchAgent, output)
+  }
+
+  async verify(input: Parameters<AgentGateway['verify']>[0]) {
+    const evidence = await input.executeVerification()
+    const output: VerificationAssessment = {
+      findingId: input.findingId,
+      summary: `Independent executions produced ${evidence.baseStatus}/${evidence.prStatus}/${evidence.patchedStatus}.`,
+      remainingUncertainty: '',
+      evidenceQuality: 'strong',
+    }
+    return this.result('independent_verifier', PROMPT_VERSIONS.verifier, output)
+  }
+
+  private result<T>(role: string, promptVersion: string, output: T): AgentCallResult<T> {
+    const startedAt = new Date().toISOString()
+    return {
+      output,
+      model: 'fake-model',
+      promptVersion,
+      inputDigest: Buffer.from(role).toString('hex').padEnd(64, '0').slice(0, 64),
+      usage: { requests: 1, inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+      retryCount: 0,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+    }
+  }
+}
+
+const cleanupPaths: string[] = []
+
+afterEach(async () => {
+  await Promise.all(cleanupPaths.splice(0).map((path) => rm(path, { force: true, recursive: true })))
+})
+
+describe('agentic demo pipeline', () => {
+  it('runs mapper, parallel investigators, tribunal, patcher, and verifier end to end', async () => {
+    const testRoot = resolve(RUNTIME_ROOT, 'agentic-tests', randomUUID())
+    cleanupPaths.push(testRoot)
+    const gateway = new FakeAgentGateway()
+    const result = await runAgenticDemo({
+      gateway,
+      model: 'fake-model',
+      maxConcurrentInvestigators: 3,
+      databasePath: resolve(testRoot, 'evidence.sqlite'),
+    })
+    cleanupPaths.push(dirname(result.reportPath))
+
+    const verdicts = Object.fromEntries(
+      result.report.findings.map((finding) => [finding.id.split('-').slice(6).join('-'), finding.verdict]),
+    )
+    expect(verdicts).toEqual({
+      'discount-rounding': 'resolved',
+      'late-fee-zero-balance': 'pre_existing_defect',
+      'safe-note-rendering': 'rejected_unreproduced',
+    })
+    expect(result.report.releaseDecision?.recommendation).toBe('merge_with_acknowledged_risk')
+    expect(result.report.agentRuns.map((run) => run.role)).toEqual([
+      'change_mapper',
+      'correctness_investigator',
+      'correctness_investigator',
+      'correctness_investigator',
+      'patch_agent',
+      'independent_verifier',
+    ])
+    expect(gateway.maxActiveInvestigators).toBe(3)
+    expect(result.report.run.patchedSha).toMatch(/^[0-9a-f]{40}$/)
+  }, 30_000)
+})

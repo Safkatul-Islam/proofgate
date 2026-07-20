@@ -1,0 +1,58 @@
+import type {
+  AgentUsage,
+  ChangeMap,
+  ExecutionStatus,
+  FindingEvidence,
+  InvestigationTask,
+  InvestigatorResult,
+  PatchProposal,
+  ValidatedReproduction,
+  VerificationAssessment,
+} from '@proofgate/contracts'
+import type { PullRequestContext, RepositoryFileContext } from '../context/repository-context.ts'
+
+export interface AgentCallResult<T> {
+  readonly output: T
+  readonly model: string
+  readonly promptVersion: string
+  readonly inputDigest: string
+  readonly usage: AgentUsage
+  readonly retryCount: number
+  readonly startedAt: string
+  readonly finishedAt: string
+}
+
+export interface VerificationToolEvidence {
+  readonly findingId: string
+  readonly baseStatus: ExecutionStatus
+  readonly prStatus: ExecutionStatus
+  readonly patchedStatus: ExecutionStatus
+  readonly regressionSuiteStatus: ExecutionStatus
+}
+
+export interface AgentGateway {
+  withWorkflowTrace<T>(runId: string, operation: () => Promise<T>): Promise<T>
+  mapChanges(input: {
+    readonly runId: string
+    readonly context: PullRequestContext
+    readonly prWorktreeRoot: string
+  }): Promise<AgentCallResult<ChangeMap>>
+  investigate(input: {
+    readonly runId: string
+    readonly task: InvestigationTask
+    readonly context: PullRequestContext
+    readonly prWorktreeRoot: string
+  }): Promise<AgentCallResult<InvestigatorResult>>
+  proposePatch(input: {
+    readonly runId: string
+    readonly findings: readonly FindingEvidence[]
+    readonly files: readonly RepositoryFileContext[]
+    readonly patchedWorktreeRoot: string
+  }): Promise<AgentCallResult<PatchProposal>>
+  verify(input: {
+    readonly runId: string
+    readonly findingId: string
+    readonly reproduction: ValidatedReproduction
+    readonly executeVerification: () => Promise<VerificationToolEvidence>
+  }): Promise<AgentCallResult<VerificationAssessment>>
+}

@@ -256,6 +256,8 @@ export async function runScriptedCausalDemo(): Promise<{
         runId,
         claim: reproduction.spec.claim,
         category: reproduction.spec.category,
+        severity: 'medium',
+        confidence: 100,
         reproductionHash: reproduction.hash,
         baseStatus: baseResult.status,
         prStatus: prResult.status,

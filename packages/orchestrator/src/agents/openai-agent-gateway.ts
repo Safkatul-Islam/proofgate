@@ -1,0 +1,226 @@
+import { createHash } from 'node:crypto'
+import {
+  Agent,
+  Runner,
+  setDefaultOpenAIKey,
+  setOpenAIAPI,
+  tool,
+  withTrace,
+  type Tool,
+} from '@openai/agents'
+import {
+  AgentUsageSchema,
+  ChangeMapSchema,
+  InvestigatorResultSchema,
+  PatchProposalSchema,
+  SafeRelativePathSchema,
+  VerificationAssessmentSchema,
+} from '@proofgate/contracts'
+import { z } from 'zod'
+import type { AgentRuntimeConfig } from '../config/agent-config.ts'
+import { readBoundedRepositoryFile } from '../context/repository-context.ts'
+import {
+  CHANGE_MAPPER_INSTRUCTIONS,
+  INVESTIGATOR_INSTRUCTIONS,
+  PATCH_AGENT_INSTRUCTIONS,
+  PROMPT_VERSIONS,
+  VERIFIER_INSTRUCTIONS,
+} from './prompts.ts'
+import { createRepositoryTools } from './repository-tools.ts'
+import type { AgentCallResult, AgentGateway } from './types.ts'
+
+function digest(value: unknown): string {
+  return createHash('sha256').update(JSON.stringify(value)).digest('hex')
+}
+
+export class OpenAIAgentGateway implements AgentGateway {
+  private readonly runner: Runner
+
+  constructor(private readonly config: AgentRuntimeConfig) {
+    setDefaultOpenAIKey(config.apiKey)
+    setOpenAIAPI('responses')
+    this.runner = new Runner({
+      model: config.model,
+      modelSettings: {
+        reasoning: { effort: config.reasoningEffort },
+        text: { verbosity: 'low' },
+        store: false,
+      },
+      tracingDisabled: !config.tracingEnabled,
+      traceIncludeSensitiveData: false,
+      workflowName: 'proofgate core agents',
+      toolExecution: { maxFunctionToolConcurrency: 2 },
+    })
+  }
+
+  async withWorkflowTrace<T>(runId: string, operation: () => Promise<T>): Promise<T> {
+    if (!this.config.tracingEnabled) {
+      return await operation()
+    }
+    return await withTrace('proofgate PR verification', async () => await operation(), {
+      groupId: runId,
+      metadata: { runId, fixture: 'demo-invoice', milestone: 'P0C' },
+    })
+  }
+
+  async mapChanges(input: Parameters<AgentGateway['mapChanges']>[0]) {
+    const tools = createRepositoryTools({
+      worktreeRoot: input.prWorktreeRoot,
+      context: input.context,
+    })
+    return await this.runStructured({
+      name: 'Change Mapper',
+      instructions: CHANGE_MAPPER_INSTRUCTIONS,
+      outputSchema: ChangeMapSchema,
+      promptVersion: PROMPT_VERSIONS.changeMapper,
+      input: {
+        baseSha: input.context.baseSha,
+        prSha: input.context.prSha,
+        changedFiles: input.context.files.map(({ path, sha256 }) => ({ path, sha256 })),
+        diff: input.context.diff,
+      },
+      tools: [...tools],
+    })
+  }
+
+  async investigate(input: Parameters<AgentGateway['investigate']>[0]) {
+    const tools = createRepositoryTools({
+      worktreeRoot: input.prWorktreeRoot,
+      context: input.context,
+    })
+    const targetFiles = input.context.files.filter((file) => input.task.targetFiles.includes(file.path))
+    return await this.runStructured({
+      name: `Correctness Investigator: ${input.task.id}`,
+      instructions: INVESTIGATOR_INSTRUCTIONS,
+      outputSchema: InvestigatorResultSchema,
+      promptVersion: PROMPT_VERSIONS.investigator,
+      input: { task: input.task, targetFiles },
+      tools: [...tools],
+    })
+  }
+
+  async proposePatch(input: Parameters<AgentGateway['proposePatch']>[0]) {
+    const allowedPaths = new Set(input.files.map((file) => file.path))
+    const readFileTool = tool({
+      name: 'read_repository_file',
+      description: 'Read one approved patch target and return its path, sha256, and complete text.',
+      parameters: z.strictObject({ path: SafeRelativePathSchema }),
+      timeoutMs: 5_000,
+      timeoutBehavior: 'raise_exception',
+      execute: async ({ path }) =>
+        JSON.stringify(await readBoundedRepositoryFile(
+          input.patchedWorktreeRoot,
+          path,
+          allowedPaths,
+        )),
+    })
+    return await this.runStructured({
+      name: 'Patch Agent',
+      instructions: PATCH_AGENT_INSTRUCTIONS,
+      outputSchema: PatchProposalSchema,
+      promptVersion: PROMPT_VERSIONS.patchAgent,
+      input: {
+        findings: input.findings.map((finding) => ({
+          id: finding.id,
+          claim: finding.claim,
+          affectedFiles: input.files.map((file) => file.path),
+          baseStatus: finding.baseStatus,
+          prStatus: finding.prStatus,
+        })),
+      },
+      tools: [readFileTool],
+    })
+  }
+
+  async verify(input: Parameters<AgentGateway['verify']>[0]) {
+    let invocationCount = 0
+    const verifyTool = tool({
+      name: 'verify_reproduction',
+      description: 'Run the immutable reproduction independently on base, PR, and patched revisions plus the patched regression suite.',
+      parameters: z.strictObject({ findingId: z.literal(input.findingId) }),
+      timeoutMs: 60_000,
+      timeoutBehavior: 'raise_exception',
+      execute: async () => {
+        invocationCount += 1
+        if (invocationCount > 1) {
+          throw new Error('Verification tool may be called only once')
+        }
+        return JSON.stringify(await input.executeVerification())
+      },
+    })
+    const result = await this.runStructured({
+      name: 'Independent Verifier',
+      instructions: VERIFIER_INSTRUCTIONS,
+      outputSchema: VerificationAssessmentSchema,
+      promptVersion: PROMPT_VERSIONS.verifier,
+      input: {
+        findingId: input.findingId,
+        reproductionHash: input.reproduction.hash,
+        reproduction: input.reproduction.spec,
+      },
+      tools: [verifyTool],
+    })
+    if (invocationCount !== 1) {
+      throw new Error('Independent verifier did not execute the verification tool exactly once')
+    }
+    return result
+  }
+
+  private async runStructured<TSchema extends z.ZodObject>(options: {
+    readonly name: string
+    readonly instructions: string
+    readonly outputSchema: TSchema
+    readonly promptVersion: string
+    readonly input: unknown
+    readonly tools: Tool[]
+  }): Promise<AgentCallResult<z.infer<TSchema>>> {
+    const startedAt = new Date().toISOString()
+    const inputDigest = digest(options.input)
+    let lastError: unknown
+
+    for (let attempt = 0; attempt <= 1; attempt += 1) {
+      const controller = new AbortController()
+      const timeout = setTimeout(() => controller.abort(), this.config.timeoutMs)
+      try {
+        const agent = new Agent({
+          name: options.name,
+          instructions: options.instructions,
+          model: this.config.model,
+          modelSettings: {},
+          tools: options.tools,
+          outputType: options.outputSchema,
+        })
+        const result = await this.runner.run(agent, JSON.stringify(options.input), {
+          maxTurns: 6,
+          signal: controller.signal,
+        })
+        const output = options.outputSchema.parse(result.finalOutput)
+        const usage = AgentUsageSchema.parse({
+          requests: result.runContext.usage.requests,
+          inputTokens: result.runContext.usage.inputTokens,
+          outputTokens: result.runContext.usage.outputTokens,
+          totalTokens: result.runContext.usage.totalTokens,
+        })
+        return Object.freeze({
+          output,
+          model: this.config.model,
+          promptVersion: options.promptVersion,
+          inputDigest,
+          usage,
+          retryCount: attempt,
+          startedAt,
+          finishedAt: new Date().toISOString(),
+        })
+      } catch (error) {
+        lastError = error
+        if (controller.signal.aborted) {
+          break
+        }
+      } finally {
+        clearTimeout(timeout)
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error('Unknown agent execution error')
+  }
+}

@@ -1,6 +1,7 @@
 import {
   ExecutionResultSchema,
   validateReproductionSpec,
+  type AgentRunRecord,
   type FindingEvidence,
   type RunRecord,
 } from '@proofgate/contracts'
@@ -61,6 +62,8 @@ describe('evidence store', () => {
       runId: run.id,
       claim: reproduction.spec.claim,
       category: 'correctness',
+      severity: 'high',
+      confidence: 95,
       reproductionHash: reproduction.hash,
       baseStatus: 'pass',
       prStatus: 'fail',
@@ -75,6 +78,29 @@ describe('evidence store', () => {
     store.recordReproduction(reproduction.hash, reproduction.spec, startedAt)
     store.recordExecution(run.id, execution)
     store.recordFinding(finding)
+    const agentRun: AgentRunRecord = {
+      id: 'agent-run',
+      runId: run.id,
+      role: 'change_mapper',
+      taskId: null,
+      status: 'completed',
+      model: 'gpt-5.6-sol',
+      promptVersion: 'change-mapper-v1',
+      inputDigest: 'c'.repeat(64),
+      output: { tasks: 3 },
+      usage: { requests: 1, inputTokens: 100, outputTokens: 25, totalTokens: 125 },
+      retryCount: 0,
+      error: null,
+      startedAt,
+      finishedAt,
+    }
+    store.recordAgentRun(agentRun)
+    store.recordReleaseDecision({
+      runId: run.id,
+      recommendation: 'blocked',
+      summary: 'A confirmed regression remains unresolved.',
+      createdAt: finishedAt,
+    })
     store.appendEvent(run.id, 'run.started', { source: "quoted'value" })
     store.appendEvent(run.id, 'finding.classified', { verdict: finding.verdict })
     store.finishRun(run.id, 'completed', finishedAt)
@@ -85,6 +111,8 @@ describe('evidence store', () => {
     expect(report.executions).toEqual([execution])
     expect(report.events.map((event) => event.sequence)).toEqual([1, 2])
     expect(report.events[0]?.payload).toEqual({ source: "quoted'value" })
+    expect(report.agentRuns).toEqual([agentRun])
+    expect(report.releaseDecision?.recommendation).toBe('blocked')
     store.close()
   })
 })

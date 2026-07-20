@@ -11,6 +11,7 @@
   },
   "scripts": {
     "build": "pnpm --filter @proofgate/demo-invoice build",
+    "demo:agentic": "tsx packages/orchestrator/src/cli/run-agentic-demo.ts",
     "demo:causal": "tsx packages/orchestrator/src/cli/run-causal-demo.ts",
     "lint": "eslint .",
     "seed:demo": "tsx tools/seed-demo.ts",

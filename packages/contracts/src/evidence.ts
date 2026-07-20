@@ -22,6 +22,9 @@ export type CausalVerdict = z.infer<typeof CausalVerdictSchema>
 export const RevisionRoleSchema = z.enum(['base', 'pr', 'patched'])
 export type RevisionRole = z.infer<typeof RevisionRoleSchema>
 
+export const SeveritySchema = z.enum(['low', 'medium', 'high', 'critical'])
+export type Severity = z.infer<typeof SeveritySchema>
+
 export const ExecutionResultSchema = z.strictObject({
   reproductionHash: z.string().length(64),
   revision: RevisionRoleSchema,
@@ -43,6 +46,8 @@ export const FindingEvidenceSchema = z.strictObject({
   runId: z.string().min(1),
   claim: z.string().min(1),
   category: z.enum(['correctness', 'runtime', 'security']),
+  severity: SeveritySchema,
+  confidence: z.number().int().min(0).max(100),
   reproductionHash: z.string().length(64),
   baseStatus: ExecutionStatusSchema,
   prStatus: ExecutionStatusSchema,

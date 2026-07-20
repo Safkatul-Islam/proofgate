@@ -1,12 +1,16 @@
 import Database from 'better-sqlite3'
 import {
+  AgentRunRecordSchema,
   EvidenceEventSchema,
   ExecutionResultSchema,
   FindingEvidenceSchema,
+  ReleaseDecisionSchema,
   RunRecordSchema,
+  type AgentRunRecord,
   type EvidenceEvent,
   type ExecutionResult,
   type FindingEvidence,
+  type ReleaseDecision,
   type ReproductionSpec,
   type RunRecord,
   type RunStatus,
@@ -18,6 +22,8 @@ export interface StoredRunReport {
   readonly findings: readonly FindingEvidence[]
   readonly executions: readonly ExecutionResult[]
   readonly events: readonly EvidenceEvent[]
+  readonly agentRuns: readonly AgentRunRecord[]
+  readonly releaseDecision: ReleaseDecision | null
 }
 
 interface RunRow {
@@ -37,6 +43,8 @@ interface FindingRow {
   run_id: string
   claim: string
   category: string
+  severity: string
+  confidence: number
   reproduction_hash: string
   base_status: string
   pr_status: string
@@ -67,6 +75,30 @@ interface EventRow {
   run_id: string
   type: string
   payload_json: string
+  created_at: string
+}
+
+interface AgentRunRow {
+  id: string
+  run_id: string
+  role: string
+  task_id: string | null
+  status: string
+  model: string
+  prompt_version: string
+  input_digest: string
+  output_json: string | null
+  usage_json: string | null
+  retry_count: number
+  error: string | null
+  started_at: string
+  finished_at: string | null
+}
+
+interface ReleaseDecisionRow {
+  run_id: string
+  recommendation: string
+  summary: string
   created_at: string
 }
 
@@ -114,6 +146,16 @@ export class EvidenceStore {
     }
   }
 
+  setPatchedSha(runId: string, patchedSha: string): void {
+    const result = this.database
+      .prepare("UPDATE runs SET patched_sha = ? WHERE id = ? AND status = 'running'")
+      .run(patchedSha, runId)
+
+    if (result.changes !== 1) {
+      throw new Error(`Unable to update active run: ${runId}`)
+    }
+  }
+
   recordReproduction(hash: string, spec: ReproductionSpec, createdAt: string): void {
     this.database
       .prepare(`
@@ -143,14 +185,24 @@ export class EvidenceStore {
     this.database
       .prepare(`
         INSERT INTO findings (
-          id, run_id, claim, category, reproduction_hash, base_status, pr_status,
+          id, run_id, claim, category, severity, confidence, reproduction_hash, base_status, pr_status,
           patched_status, regression_suite_status, verdict, patch_commit,
           remaining_uncertainty
         ) VALUES (
-          @id, @runId, @claim, @category, @reproductionHash, @baseStatus, @prStatus,
+          @id, @runId, @claim, @category, @severity, @confidence, @reproductionHash, @baseStatus, @prStatus,
           @patchedStatus, @regressionSuiteStatus, @verdict, @patchCommit,
           @remainingUncertainty
         )
+        ON CONFLICT(id) DO UPDATE SET
+          severity = excluded.severity,
+          confidence = excluded.confidence,
+          base_status = excluded.base_status,
+          pr_status = excluded.pr_status,
+          patched_status = excluded.patched_status,
+          regression_suite_status = excluded.regression_suite_status,
+          verdict = excluded.verdict,
+          patch_commit = excluded.patch_commit,
+          remaining_uncertainty = excluded.remaining_uncertainty
       `)
       .run(parsed)
   }
@@ -165,6 +217,35 @@ export class EvidenceStore {
       .run(runId, type, JSON.stringify(payload), createdAt)
 
     return Number(result.lastInsertRowid)
+  }
+
+  recordAgentRun(agentRun: AgentRunRecord): void {
+    const parsed = AgentRunRecordSchema.parse(agentRun)
+    this.database
+      .prepare(`
+        INSERT INTO agent_runs (
+          id, run_id, role, task_id, status, model, prompt_version, input_digest,
+          output_json, usage_json, retry_count, error, started_at, finished_at
+        ) VALUES (
+          @id, @runId, @role, @taskId, @status, @model, @promptVersion, @inputDigest,
+          @outputJson, @usageJson, @retryCount, @error, @startedAt, @finishedAt
+        )
+      `)
+      .run({
+        ...parsed,
+        outputJson: parsed.output === null ? null : JSON.stringify(parsed.output),
+        usageJson: parsed.usage === null ? null : JSON.stringify(parsed.usage),
+      })
+  }
+
+  recordReleaseDecision(decision: ReleaseDecision): void {
+    const parsed = ReleaseDecisionSchema.parse(decision)
+    this.database
+      .prepare(`
+        INSERT INTO release_decisions (run_id, recommendation, summary, created_at)
+        VALUES (@runId, @recommendation, @summary, @createdAt)
+      `)
+      .run(parsed)
   }
 
   getRunReport(runId: string): StoredRunReport {
@@ -184,6 +265,12 @@ export class EvidenceStore {
     const eventRows = this.database
       .prepare('SELECT * FROM events WHERE run_id = ? ORDER BY sequence')
       .all(runId) as EventRow[]
+    const agentRunRows = this.database
+      .prepare('SELECT * FROM agent_runs WHERE run_id = ? ORDER BY started_at, id')
+      .all(runId) as AgentRunRow[]
+    const releaseDecisionRow = this.database
+      .prepare('SELECT * FROM release_decisions WHERE run_id = ?')
+      .get(runId) as ReleaseDecisionRow | undefined
 
     return {
       run: RunRecordSchema.parse({
@@ -203,6 +290,8 @@ export class EvidenceStore {
           runId: row.run_id,
           claim: row.claim,
           category: row.category,
+          severity: row.severity,
+          confidence: row.confidence,
           reproductionHash: row.reproduction_hash,
           baseStatus: row.base_status,
           prStatus: row.pr_status,
@@ -238,13 +327,37 @@ export class EvidenceStore {
           createdAt: row.created_at,
         }),
       ),
+      agentRuns: agentRunRows.map((row) => AgentRunRecordSchema.parse({
+        id: row.id,
+        runId: row.run_id,
+        role: row.role,
+        taskId: row.task_id,
+        status: row.status,
+        model: row.model,
+        promptVersion: row.prompt_version,
+        inputDigest: row.input_digest,
+        output: row.output_json === null ? null : JSON.parse(row.output_json),
+        usage: row.usage_json === null ? null : JSON.parse(row.usage_json),
+        retryCount: row.retry_count,
+        error: row.error,
+        startedAt: row.started_at,
+        finishedAt: row.finished_at,
+      })),
+      releaseDecision: releaseDecisionRow
+        ? ReleaseDecisionSchema.parse({
+            runId: releaseDecisionRow.run_id,
+            recommendation: releaseDecisionRow.recommendation,
+            summary: releaseDecisionRow.summary,
+            createdAt: releaseDecisionRow.created_at,
+          })
+        : null,
     }
   }
 
   private migrate(): void {
     const version = this.database.pragma('user_version', { simple: true }) as number
-    if (version > 1) {
-      throw new Error(`Evidence database version ${version} is newer than supported version 1`)
+    if (version > 2) {
+      throw new Error(`Evidence database version ${version} is newer than supported version 2`)
     }
 
     if (version === 0) {
@@ -290,6 +403,8 @@ export class EvidenceStore {
             run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
             claim TEXT NOT NULL,
             category TEXT NOT NULL,
+            severity TEXT NOT NULL CHECK (severity IN ('low', 'medium', 'high', 'critical')),
+            confidence INTEGER NOT NULL CHECK (confidence BETWEEN 0 AND 100),
             reproduction_hash TEXT NOT NULL REFERENCES reproductions(hash),
             base_status TEXT NOT NULL,
             pr_status TEXT NOT NULL,
@@ -308,11 +423,78 @@ export class EvidenceStore {
             created_at TEXT NOT NULL
           );
 
+          CREATE TABLE agent_runs (
+            id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            role TEXT NOT NULL,
+            task_id TEXT,
+            status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+            model TEXT NOT NULL,
+            prompt_version TEXT NOT NULL,
+            input_digest TEXT NOT NULL,
+            output_json TEXT,
+            usage_json TEXT,
+            retry_count INTEGER NOT NULL,
+            error TEXT,
+            started_at TEXT NOT NULL,
+            finished_at TEXT
+          );
+
+          CREATE TABLE release_decisions (
+            run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+            recommendation TEXT NOT NULL CHECK (
+              recommendation IN ('safe_to_merge', 'merge_with_acknowledged_risk', 'blocked')
+            ),
+            summary TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          );
+
           CREATE INDEX executions_run_idx ON executions(run_id);
           CREATE INDEX findings_run_idx ON findings(run_id);
           CREATE INDEX events_run_idx ON events(run_id, sequence);
+          CREATE INDEX agent_runs_run_idx ON agent_runs(run_id, started_at);
         `)
-        this.database.pragma('user_version = 1')
+        this.database.pragma('user_version = 2')
+      })()
+    }
+
+    if (version === 1) {
+      this.database.transaction(() => {
+        this.database.exec(`
+          ALTER TABLE findings ADD COLUMN severity TEXT NOT NULL DEFAULT 'medium'
+            CHECK (severity IN ('low', 'medium', 'high', 'critical'));
+          ALTER TABLE findings ADD COLUMN confidence INTEGER NOT NULL DEFAULT 100
+            CHECK (confidence BETWEEN 0 AND 100);
+
+          CREATE TABLE agent_runs (
+            id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            role TEXT NOT NULL,
+            task_id TEXT,
+            status TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+            model TEXT NOT NULL,
+            prompt_version TEXT NOT NULL,
+            input_digest TEXT NOT NULL,
+            output_json TEXT,
+            usage_json TEXT,
+            retry_count INTEGER NOT NULL,
+            error TEXT,
+            started_at TEXT NOT NULL,
+            finished_at TEXT
+          );
+
+          CREATE TABLE release_decisions (
+            run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+            recommendation TEXT NOT NULL CHECK (
+              recommendation IN ('safe_to_merge', 'merge_with_acknowledged_risk', 'blocked')
+            ),
+            summary TEXT NOT NULL,
+            created_at TEXT NOT NULL
+          );
+
+          CREATE INDEX agent_runs_run_idx ON agent_runs(run_id, started_at);
+        `)
+        this.database.pragma('user_version = 2')
       })()
     }
   }
