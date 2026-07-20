@@ -1,3 +1,7 @@
+export * from './agents.ts'
 export * from './classification.ts'
 export * from './evidence.ts'
+export * from './patch.ts'
+export * from './release.ts'
 export * from './reproduction.ts'
+export * from './verification.ts'

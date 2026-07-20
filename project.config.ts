@@ -27,7 +27,13 @@ export const RUNTIME_ROOT = resolve(WORKSPACE_ROOT, '.proofgate')
 export const DEMO_REPOSITORY_ROOT = resolve(RUNTIME_ROOT, 'demo-repo')
 export const DEMO_MANIFEST_PATH = resolve(RUNTIME_ROOT, 'demo-manifest.json')
 export const EVIDENCE_DATABASE_PATH = resolve(RUNTIME_ROOT, 'evidence.sqlite')
+export const ENVIRONMENT_FILE_PATH = resolve(WORKSPACE_ROOT, '.env')
 export const VITEST_CLI_PATH = resolve(WORKSPACE_ROOT, 'node_modules', 'vitest', 'vitest.mjs')
+
+export const DEFAULT_OPENAI_MODEL = 'gpt-5.6-sol'
+export const DEFAULT_OPENAI_REASONING_EFFORT = 'medium'
+export const DEFAULT_AGENT_TIMEOUT_MS = 90_000
+export const DEFAULT_MAX_CONCURRENT_INVESTIGATORS = 3
 
 export const DEMO_BASE_REF = 'refs/heads/main'
 export const DEMO_PR_REF = 'refs/heads/demo/pr'
