@@ -24,6 +24,7 @@ import {
   DEMO_REPOSITORY_ROOT,
   EVIDENCE_DATABASE_PATH,
   PROJECT_NAME,
+  P0C_SUPPORT_FILES,
   RUNTIME_ROOT,
   VITEST_CLI_PATH,
 } from '../../../../project.config.ts'
@@ -264,6 +265,7 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       baseSha: worktrees.baseSha,
       prSha: worktrees.prSha,
       changedFiles: manifest.changedFiles,
+      supportFiles: P0C_SUPPORT_FILES,
     })
     const runner = new VitestReproductionRunner(VITEST_CLI_PATH, evidenceRoot)
 

@@ -80,6 +80,12 @@ class FakeAgentGateway implements AgentGateway {
   }
 
   async investigate(input: Parameters<AgentGateway['investigate']>[0]) {
+    if (
+      input.task.lane === 'plausible_safe_helper' &&
+      !input.context.files.some((file) => file.path === 'src/sanitize.ts')
+    ) {
+      throw new Error('Safe-helper lane did not receive src/sanitize.ts context')
+    }
     this.activeInvestigators += 1
     this.maxActiveInvestigators = Math.max(
       this.maxActiveInvestigators,

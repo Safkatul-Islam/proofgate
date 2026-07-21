@@ -80,7 +80,12 @@ export class OpenAIAgentGateway implements AgentGateway {
       input: {
         baseSha: input.context.baseSha,
         prSha: input.context.prSha,
-        changedFiles: input.context.files.map(({ path, sha256 }) => ({ path, sha256 })),
+        changedFiles: input.context.files
+          .filter((file) => input.context.changedFiles.includes(file.path))
+          .map(({ path, sha256 }) => ({ path, sha256 })),
+        supportFiles: input.context.files
+          .filter((file) => input.context.supportFiles.includes(file.path))
+          .map(({ path, sha256 }) => ({ path, sha256 })),
         diff: input.context.diff,
       },
       tools: [...tools],
@@ -94,7 +99,11 @@ export class OpenAIAgentGateway implements AgentGateway {
       worktreeRoot: input.prWorktreeRoot,
       context: input.context,
     })
-    const targetFiles = input.context.files.filter((file) => input.task.targetFiles.includes(file.path))
+    const relevantPaths = new Set(input.task.targetFiles)
+    if (input.task.lane === 'plausible_safe_helper') {
+      relevantPaths.add('src/sanitize.ts')
+    }
+    const targetFiles = input.context.files.filter((file) => relevantPaths.has(file.path))
     return await this.runStructured({
       name: `Correctness Investigator: ${input.task.id}`,
       instructions: INVESTIGATOR_INSTRUCTIONS,

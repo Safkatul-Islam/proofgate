@@ -27,6 +27,8 @@ describe('model reproduction policy', () => {
     expect(CHANGE_MAPPER_INSTRUCTIONS).toContain('Node-only correctness tasks')
     expect(CHANGE_MAPPER_INSTRUCTIONS).toContain('Defer authorization and security')
     expect(CHANGE_MAPPER_INSTRUCTIONS).toContain('Defer DOM and browser-event')
+    expect(CHANGE_MAPPER_INSTRUCTIONS).toContain('zero-balance late-fee invariant')
+    expect(INVESTIGATOR_INSTRUCTIONS).toContain('complete supplied sanitize helper')
   })
 
   it('rejects a plausible-safe lane routed to the invoice module', () => {

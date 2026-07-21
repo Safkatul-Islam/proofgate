@@ -18,6 +18,7 @@ export interface PullRequestContext {
   readonly baseSha: string
   readonly prSha: string
   readonly changedFiles: readonly string[]
+  readonly supportFiles: readonly string[]
   readonly diff: string
   readonly files: readonly RepositoryFileContext[]
 }
@@ -69,9 +70,17 @@ export async function buildPullRequestContext(options: {
   readonly baseSha: string
   readonly prSha: string
   readonly changedFiles: readonly string[]
+  readonly supportFiles?: readonly string[]
 }): Promise<PullRequestContext> {
   const changedFiles = options.changedFiles.map((path) => SafeRelativePathSchema.parse(path))
-  const allowedPaths = new Set(changedFiles)
+  const supportFiles = (options.supportFiles ?? []).map((path) =>
+    SafeRelativePathSchema.parse(path),
+  )
+  const contextPaths = [...changedFiles, ...supportFiles]
+  if (new Set(contextPaths).size !== contextPaths.length) {
+    throw new Error('Repository context paths must be unique')
+  }
+  const allowedPaths = new Set(contextPaths)
   const diff = await runGit(options.repositoryRoot, [
     'diff',
     '--no-ext-diff',
@@ -86,7 +95,7 @@ export async function buildPullRequestContext(options: {
   }
 
   const files = await Promise.all(
-    changedFiles.map((path) =>
+    contextPaths.map((path) =>
       readBoundedRepositoryFile(options.prWorktreeRoot, path, allowedPaths),
     ),
   )
@@ -95,6 +104,7 @@ export async function buildPullRequestContext(options: {
     baseSha: options.baseSha,
     prSha: options.prSha,
     changedFiles: Object.freeze([...changedFiles]),
+    supportFiles: Object.freeze([...supportFiles]),
     diff,
     files: Object.freeze(files),
   })

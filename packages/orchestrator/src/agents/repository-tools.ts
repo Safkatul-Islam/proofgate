@@ -8,7 +8,7 @@ export function createRepositoryTools(options: {
   readonly worktreeRoot: string
   readonly context: PullRequestContext
 }) {
-  const allowedPaths = new Set(options.context.changedFiles)
+  const allowedPaths = new Set(options.context.files.map((file) => file.path))
   const readFileTool = tool({
     name: 'read_repository_file',
     description: 'Read one allowlisted changed repository file and return its path, sha256, and text.',

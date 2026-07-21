@@ -34,6 +34,7 @@ export const DEFAULT_OPENAI_MODEL = 'gpt-5.6-sol'
 export const DEFAULT_OPENAI_REASONING_EFFORT = 'medium'
 export const DEFAULT_AGENT_TIMEOUT_MS = 90_000
 export const DEFAULT_MAX_CONCURRENT_INVESTIGATORS = 3
+export const P0C_SUPPORT_FILES = ['src/sanitize.ts'] as const
 
 export const DEMO_BASE_REF = 'refs/heads/main'
 export const DEMO_PR_REF = 'refs/heads/demo/pr'
