@@ -1,10 +1,10 @@
 # proofgate
 
-proofgate is an evidence-first release gate for pull requests. Its target workflow reproduces alleged regressions on the base revision, the pull-request revision, and an isolated patched revision before presenting a causal verdict to a human reviewer.
+proofgate is a release gate that makes pull-request findings prove themselves. Before a reviewer sees anything, it reproduces each finding against three isolated versions of the code — the base branch, the PR, and an agent-patched branch — and reports only what it can actually demonstrate. What it can't reproduce, it throws out.
 
-This repository has reached milestone **P2: Browser QA Investigator**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable Vitest and Playwright reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, persists an audit trail in SQLite, and streams the real run to a local human review dashboard.
+GPT-5.6 agents do the reasoning: a Change Mapper routes the diff, investigators write sandboxed reproductions for correctness, security, and browser bugs, a Patch Agent proposes a fix, and independent verifiers re-check all of it. Everything else — running the tests, isolating the worktrees, deciding the verdict — is plain deterministic TypeScript. The model reasons; the code decides. Nothing touches the contributor's branch.
 
-The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Security Investigator, a Browser QA Investigator, a Patch Agent, and Independent Verifiers. Deterministic TypeScript owns concurrency, retries, local scanners, worktrees, Vitest and Playwright execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, browser screenshots, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
+The dashboard streams the whole run live: the base/PR/patched tribunal, each agent's activity, browser screenshots, and a merge recommendation you approve locally.
 
 New here? **[PIPELINE.md](PIPELINE.md)** walks through a single run stage by stage (with the causal verdict matrix), and **[ARCHITECTURE.md](ARCHITECTURE.md)** explains the system design and module map. Neither requires reading the code.
 
