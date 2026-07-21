@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { relative, resolve } from 'node:path'
@@ -13,7 +13,44 @@ import { assertContainedPath } from '../runtime/path-policy.ts'
 
 const MAX_SERVER_OUTPUT = 16 * 1024
 
+// One-time Vite startup (process spawn plus first ready response) is bounded
+// separately from the reproduction's flow timeout so cold boots never consume
+// the budget reserved for the actual browser assertions.
+const SERVER_BOOT_TIMEOUT_MS = 20_000
+
+// Upper bound on how long we wait for a killed Vite process to release its
+// stdio and file handles before escalating to a forced kill.
+const PROCESS_TERMINATION_TIMEOUT_MS = 3_000
+
 class FlowAssertionError extends Error {}
+
+async function terminateViteProcess(vite: ChildProcess): Promise<void> {
+  if (vite.exitCode !== null || vite.signalCode !== null) {
+    return
+  }
+  await new Promise<void>((resolveExit) => {
+    const finish = () => {
+      clearTimeout(forceTimer)
+      resolveExit()
+    }
+    const forceTimer = setTimeout(() => {
+      try {
+        vite.kill('SIGKILL')
+      } catch {
+        // The process already exited between our check and the escalation.
+      }
+      resolveExit()
+    }, PROCESS_TERMINATION_TIMEOUT_MS)
+    // 'close' fires after stdio streams drain, which is when Windows releases
+    // the worktree directory handles the runner's caller needs to delete.
+    vite.once('close', finish)
+    try {
+      vite.kill()
+    } catch {
+      finish()
+    }
+  })
+}
 
 function minimalEnvironment(browsersPath: string): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {
@@ -90,7 +127,7 @@ export class PlaywrightReproductionRunner {
     }
 
     const startedAtDate = new Date()
-    const deadline = startedAtDate.getTime() + reproduction.spec.timeoutMs
+    const bootDeadline = startedAtDate.getTime() + SERVER_BOOT_TIMEOUT_MS
     const reportDirectory = assertContainedPath(
       this.options.evidenceRoot,
       resolve(this.options.evidenceRoot, reproduction.hash),
@@ -128,23 +165,26 @@ export class PlaywrightReproductionRunner {
     let reportPath: string | null = null
     let failedTests: number | null = null
     try {
-      await waitForServer(url, deadline, () => vite.exitCode !== null)
+      await waitForServer(url, bootDeadline, () => vite.exitCode !== null)
+      // Server startup and cold Vite dependency optimization are complete; the
+      // reproduction timeout now governs only the browser flow itself.
+      const flowDeadline = Date.now() + reproduction.spec.timeoutMs
       process.env.PLAYWRIGHT_BROWSERS_PATH = this.options.browsersPath
       const { chromium } = await import('playwright')
-      const remaining = Math.max(1, deadline - Date.now())
+      const remaining = Math.max(1, flowDeadline - Date.now())
       browser = await chromium.launch({ headless: true, timeout: remaining })
       page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
-      page.setDefaultTimeout(Math.max(1, deadline - Date.now()))
+      page.setDefaultTimeout(Math.max(1, flowDeadline - Date.now()))
       const response = await page.goto(url, {
         waitUntil: 'networkidle',
-        timeout: Math.max(1, deadline - Date.now()),
+        timeout: Math.max(1, flowDeadline - Date.now()),
       })
       if (!response?.ok()) {
         throw new Error(`Fixture server returned ${response?.status() ?? 'no response'}`)
       }
 
       for (const step of reproduction.spec.steps) {
-        page.setDefaultTimeout(Math.max(1, deadline - Date.now()))
+        page.setDefaultTimeout(Math.max(1, flowDeadline - Date.now()))
         const locator = page.locator(`#${step.locator.value}`)
         if (step.action === 'submit') {
           await locator.evaluate((element) => {
@@ -185,9 +225,7 @@ export class PlaywrightReproductionRunner {
         }
       }
       await browser?.close().catch(() => undefined)
-      if (vite.exitCode === null) {
-        vite.kill()
-      }
+      await terminateViteProcess(vite)
     }
 
     const finishedAtDate = new Date()

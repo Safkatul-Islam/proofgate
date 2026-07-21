@@ -45,6 +45,30 @@ export function assertValidP0CChangeMap(
   }
 }
 
+// Each lane's required affected files are deterministic (the mapper routes the
+// lane to a known PR file, and the safe-helper lane always exercises the shared
+// sanitizer). Rather than hard-failing when the model omits a file it cannot
+// know better than we do, guarantee those files are present. The test content
+// itself is still independently validated by assertValidP0CInvestigatorResult.
+export function normalizeP0CInvestigatorResult(
+  task: InvestigationTask,
+  result: InvestigatorResult,
+): InvestigatorResult {
+  const requiredTargets = task.lane === 'plausible_safe_helper'
+    ? [LANE_TARGETS[task.lane], 'src/sanitize.ts']
+    : [LANE_TARGETS[task.lane]]
+  const affectedFiles = Array.from(
+    new Set([...result.reproduction.affectedFiles, ...requiredTargets]),
+  )
+  return {
+    ...result,
+    reproduction: {
+      ...result.reproduction,
+      affectedFiles,
+    },
+  }
+}
+
 export function assertValidP0CInvestigatorResult(
   task: InvestigationTask,
   result: InvestigatorResult,

@@ -23,6 +23,7 @@ import { readBoundedRepositoryFile } from '../context/repository-context.ts'
 import {
   assertValidP0CChangeMap,
   assertValidP0CInvestigatorResult,
+  normalizeP0CInvestigatorResult,
 } from '../pipeline/p0c-output-policy.ts'
 import { assertValidP1SecurityResult } from '../pipeline/p1-security-output-policy.ts'
 import { assertValidP2BrowserResult } from '../pipeline/p2-browser-output-policy.ts'
@@ -117,6 +118,7 @@ export class OpenAIAgentGateway implements AgentGateway {
       promptVersion: PROMPT_VERSIONS.investigator,
       input: promptInput,
       tools: [...tools],
+      normalizeOutput: (output) => normalizeP0CInvestigatorResult(input.task, output),
       validateOutput: (output) => assertValidP0CInvestigatorResult(input.task, output),
     })
   }
@@ -240,11 +242,15 @@ export class OpenAIAgentGateway implements AgentGateway {
     readonly promptVersion: string
     readonly input: unknown
     readonly tools: Tool[]
+    readonly normalizeOutput?: (output: z.infer<TSchema>) => z.infer<TSchema>
     readonly validateOutput?: (output: z.infer<TSchema>) => void
   }): Promise<AgentCallResult<z.infer<TSchema>>> {
     const startedAt = new Date().toISOString()
+    // The digest identifies the request, so it is bound to the original input
+    // and stays stable even when a retry appends corrective feedback.
     const inputDigest = digest(options.input)
     let lastError: unknown
+    let repairFeedback: string | undefined
 
     for (let attempt = 0; attempt <= 1; attempt += 1) {
       const controller = new AbortController()
@@ -258,11 +264,13 @@ export class OpenAIAgentGateway implements AgentGateway {
           tools: options.tools,
           outputType: options.outputSchema,
         })
-        const result = await this.runner.run(agent, JSON.stringify(options.input), {
+        const attemptInput = withRepairFeedback(options.input, repairFeedback)
+        const result = await this.runner.run(agent, JSON.stringify(attemptInput), {
           maxTurns: 6,
           signal: controller.signal,
         })
-        const output = options.outputSchema.parse(result.finalOutput)
+        const parsed = options.outputSchema.parse(result.finalOutput)
+        const output = options.normalizeOutput ? options.normalizeOutput(parsed) : parsed
         options.validateOutput?.(output)
         const usage = AgentUsageSchema.parse({
           requests: result.runContext.usage.requests,
@@ -285,6 +293,9 @@ export class OpenAIAgentGateway implements AgentGateway {
         if (controller.signal.aborted) {
           break
         }
+        // Feed the specific rejection reason back so the next attempt can
+        // self-correct instead of blindly repeating the same malformed output.
+        repairFeedback = error instanceof Error ? error.message : 'invalid output'
       } finally {
         clearTimeout(timeout)
       }
@@ -292,4 +303,20 @@ export class OpenAIAgentGateway implements AgentGateway {
 
     throw lastError instanceof Error ? lastError : new Error('Unknown agent execution error')
   }
+}
+
+// Attaches a corrective directive to a structured request before a retry. The
+// original request shape is preserved; only an explicit feedback field is added
+// so the model understands why its previous response was rejected.
+function withRepairFeedback(input: unknown, feedback: string | undefined): unknown {
+  if (feedback === undefined) {
+    return input
+  }
+  const directive =
+    `Your previous response was rejected: ${feedback}. ` +
+    'Return a corrected response that satisfies every stated requirement.'
+  if (typeof input === 'object' && input !== null && !Array.isArray(input)) {
+    return { ...input, outputValidationError: directive }
+  }
+  return { request: input, outputValidationError: directive }
 }
