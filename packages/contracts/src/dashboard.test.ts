@@ -40,6 +40,21 @@ describe('dashboard contracts', () => {
     expect(parsed.type).toBe('security.scan.completed')
   })
 
+  it('accepts bounded local browser scan evidence', () => {
+    const parsed = DashboardEventSchema.parse({
+      sequence: 3,
+      runId: 'run-test',
+      type: 'browser.scan.completed',
+      payload: {
+        signalCount: 1,
+        ruleIds: ['form-submit-handler-replaced'],
+      },
+      createdAt: '2026-07-20T12:00:00.000Z',
+    })
+
+    expect(parsed.type).toBe('browser.scan.completed')
+  })
+
   it('rejects unbounded human review notes', () => {
     expect(() => HumanReviewInputSchema.parse({
       decision: 'approve_candidate',

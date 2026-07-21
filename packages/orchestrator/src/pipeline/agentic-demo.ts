@@ -8,6 +8,8 @@ import {
   validateReproductionSpec,
   type AgentRole,
   type AgentRunRecord,
+  type BrowserInvestigatorResult,
+  type BrowserSignal,
   type ChangeMap,
   type ExecutionResult,
   type FindingEvidence,
@@ -26,7 +28,10 @@ import {
   EVIDENCE_DATABASE_PATH,
   PROJECT_NAME,
   P0C_SUPPORT_FILES,
+  P2_BROWSER_SUPPORT_FILES,
+  PLAYWRIGHT_BROWSERS_PATH,
   RUNTIME_ROOT,
+  VITE_CLI_PATH,
   VITEST_CLI_PATH,
 } from '../../../../project.config.ts'
 import { seedDemoRepository } from '../../../../tools/seed-demo.ts'
@@ -36,6 +41,7 @@ import { buildPullRequestContext } from '../context/repository-context.ts'
 import { WorktreeManager, type WorktreeSet } from '../git/worktree-manager.ts'
 import { applyModelPatch } from '../patch/model-patch-applier.ts'
 import { VitestReproductionRunner } from '../runner/vitest-runner.ts'
+import { PlaywrightReproductionRunner } from '../runner/playwright-runner.ts'
 import { assertContainedPath } from '../runtime/path-policy.ts'
 import { EvidenceStore, type StoredRunReport } from '../store/evidence-store.ts'
 import {
@@ -44,6 +50,8 @@ import {
 } from './p0c-output-policy.ts'
 import { assertValidP1SecurityResult } from './p1-security-output-policy.ts'
 import { scanSecurityChanges } from '../security/local-security-scanner.ts'
+import { scanBrowserChanges } from '../browser/local-browser-scanner.ts'
+import { assertValidP2BrowserResult } from './p2-browser-output-policy.ts'
 
 const ManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -84,6 +92,25 @@ function toSecurityReproduction(
     files: [{ path: artifactPath, content: result.reproduction.testContent }],
     expectedOutcome: 'pass',
     timeoutMs: 10_000,
+    env: { CI: 'true', NO_COLOR: '1', TZ: 'UTC' },
+  })
+}
+
+function toBrowserReproduction(
+  signal: BrowserSignal,
+  result: BrowserInvestigatorResult,
+): ValidatedReproduction {
+  assertValidP2BrowserResult(signal, result)
+  return validateReproductionSpec({
+    id: result.reproduction.id,
+    claim: result.reproduction.claim,
+    category: 'runtime',
+    affectedFiles: result.reproduction.affectedFiles,
+    runner: 'playwright',
+    cwd: '.',
+    steps: result.reproduction.steps,
+    expectedOutcome: 'pass',
+    timeoutMs: 15_000,
     env: { CI: 'true', NO_COLOR: '1', TZ: 'UTC' },
   })
 }
@@ -331,15 +358,16 @@ function appendExecutionEvent(
 
 async function classifyCandidate(options: {
   readonly candidate: CandidateFinding
-  readonly runner: VitestReproductionRunner
+  readonly vitestRunner: VitestReproductionRunner
+  readonly browserRunner: PlaywrightReproductionRunner
   readonly store: EvidenceStore
   readonly runId: string
   readonly baseRoot: string
   readonly prRoot: string
 }): Promise<void> {
   const [baseOutcome, prOutcome] = await Promise.allSettled([
-    options.runner.runReproduction(options.candidate.reproduction, 'base', options.baseRoot),
-    options.runner.runReproduction(options.candidate.reproduction, 'pr', options.prRoot),
+    runCandidateReproduction(options, 'base', options.baseRoot),
+    runCandidateReproduction(options, 'pr', options.prRoot),
   ])
   const base = executionFromSettled(
     baseOutcome,
@@ -368,6 +396,28 @@ async function classifyCandidate(options: {
     findingId: options.candidate.finding.id,
     verdict,
   })
+}
+
+async function runCandidateReproduction(
+  options: {
+    readonly candidate: CandidateFinding
+    readonly vitestRunner: VitestReproductionRunner
+    readonly browserRunner: PlaywrightReproductionRunner
+  },
+  revision: RevisionRole,
+  worktreeRoot: string,
+): Promise<ExecutionResult> {
+  return options.candidate.reproduction.spec.runner === 'playwright'
+    ? await options.browserRunner.runReproduction(
+        options.candidate.reproduction,
+        revision,
+        worktreeRoot,
+      )
+    : await options.vitestRunner.runReproduction(
+        options.candidate.reproduction,
+        revision,
+        worktreeRoot,
+      )
 }
 
 async function runInvestigators(options: {
@@ -465,13 +515,18 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       baseSha: worktrees.baseSha,
       prSha: worktrees.prSha,
       changedFiles: manifest.changedFiles,
-      supportFiles: P0C_SUPPORT_FILES,
+      supportFiles: [...P0C_SUPPORT_FILES, ...P2_BROWSER_SUPPORT_FILES],
     })
     store.appendEvent(runId, 'stage.completed', {
       stage: 'context',
       label: 'Pull request context ready',
     })
-    const runner = new VitestReproductionRunner(VITEST_CLI_PATH, evidenceRoot)
+    const vitestRunner = new VitestReproductionRunner(VITEST_CLI_PATH, evidenceRoot)
+    const browserRunner = new PlaywrightReproductionRunner({
+      viteCliPath: VITE_CLI_PATH,
+      evidenceRoot,
+      browsersPath: PLAYWRIGHT_BROWSERS_PATH,
+    })
 
     await options.gateway.withWorkflowTrace(runId, async () => {
       store!.appendEvent(runId, 'stage.started', {
@@ -528,6 +583,14 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       store!.appendEvent(runId, 'security.scan.completed', {
         signalCount: securitySignals.length,
         ruleIds: securitySignals.map((signal) => signal.ruleId),
+      })
+      const browserSignals = scanBrowserChanges(context)
+      if (browserSignals.length !== 1) {
+        throw new Error(`Seeded P2 run expected one local browser signal, received ${browserSignals.length}`)
+      }
+      store!.appendEvent(runId, 'browser.scan.completed', {
+        signalCount: browserSignals.length,
+        ruleIds: browserSignals.map((signal) => signal.ruleId),
       })
       const investigatorStarts = new Map<string, StartedAgentRun>()
       const outcomes = await runInvestigators({
@@ -679,7 +742,75 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         }
       }
 
-      const expectedCandidateCount = tasks.length + securitySignals.length
+      for (const signal of browserSignals) {
+        const browserStarted = startAgentRun({
+          store: store!,
+          runId,
+          role: 'browser_qa_investigator',
+          taskId: signal.id,
+          model: options.model,
+          promptVersion: PROMPT_VERSIONS.browserInvestigator,
+          label: signal.title,
+        })
+        try {
+          const browserResult = await options.gateway.investigateBrowser({
+            runId,
+            signal,
+            context,
+            prWorktreeRoot: worktrees!.pr,
+          })
+          const result = browserResult.output
+          if (reproductionIds.has(result.reproduction.id)) {
+            throw new Error(`Browser QA Investigator returned duplicate reproduction ID: ${result.reproduction.id}`)
+          }
+          const reproduction = toBrowserReproduction(signal, result)
+          reproductionIds.add(reproduction.spec.id)
+          completeAgentRun({
+            store: store!,
+            runId,
+            role: 'browser_qa_investigator',
+            taskId: signal.id,
+            started: browserStarted,
+            result: browserResult,
+          })
+          store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
+          candidates.push({
+            reproduction,
+            task: null,
+            isRefinement: false,
+            finding: {
+              id: `${runId}-${reproduction.spec.id}`,
+              runId,
+              claim: reproduction.spec.claim,
+              category: 'runtime',
+              severity: result.severity,
+              confidence: result.confidence,
+              reproductionHash: reproduction.hash,
+              baseStatus: 'not_run',
+              prStatus: 'not_run',
+              patchedStatus: 'not_run',
+              regressionSuiteStatus: 'not_run',
+              verdict: 'inconclusive',
+              patchCommit: null,
+              remainingUncertainty: '',
+            },
+          })
+        } catch (error) {
+          failAgentRun({
+            store: store!,
+            runId,
+            role: 'browser_qa_investigator',
+            taskId: signal.id,
+            model: options.model,
+            promptVersion: PROMPT_VERSIONS.browserInvestigator,
+            started: browserStarted,
+            error,
+          })
+          throw error
+        }
+      }
+
+      const expectedCandidateCount = tasks.length + securitySignals.length + browserSignals.length
       if (candidates.length !== expectedCandidateCount) {
         throw new Error(`Only ${candidates.length} of ${expectedCandidateCount} investigators completed`)
       }
@@ -696,7 +827,8 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       for (const candidate of candidates) {
         await classifyCandidate({
           candidate,
-          runner,
+          vitestRunner,
+          browserRunner,
           store: store!,
           runId,
           baseRoot: worktrees!.base,
@@ -730,6 +862,9 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         })
         let refinedCandidate: CandidateFinding | null = null
         try {
+          if (refinementSource.reproduction.spec.runner !== 'vitest') {
+            throw new Error('Correctness refinement requires a Vitest reproduction')
+          }
           const refinedResult = await options.gateway.investigate({
             runId,
             task: refinementTask,
@@ -805,7 +940,8 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           })
           await classifyCandidate({
             candidate: refinedCandidate,
-            runner,
+            vitestRunner,
+            browserRunner,
             store: store!,
             runId,
             baseRoot: worktrees!.base,
@@ -902,9 +1038,9 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
                 reproduction: candidate.reproduction,
                 executeVerification: async () => {
                   const [baseOutcome, prOutcome, patchedOutcome] = await Promise.allSettled([
-                    runner.runReproduction(candidate.reproduction, 'base', worktrees!.base),
-                    runner.runReproduction(candidate.reproduction, 'pr', worktrees!.pr),
-                    runner.runReproduction(candidate.reproduction, 'patched', worktrees!.patched),
+                    runCandidateReproduction({ candidate, vitestRunner, browserRunner }, 'base', worktrees!.base),
+                    runCandidateReproduction({ candidate, vitestRunner, browserRunner }, 'pr', worktrees!.pr),
+                    runCandidateReproduction({ candidate, vitestRunner, browserRunner }, 'patched', worktrees!.patched),
                   ])
                   const base = executionFromSettled(baseOutcome, candidate.reproduction.hash, 'base')
                   const pr = executionFromSettled(prOutcome, candidate.reproduction.hash, 'pr')
@@ -913,7 +1049,7 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
                     candidate.reproduction.hash,
                     'patched',
                   )
-                  const regression = await runner.runRegressionSuite('patched', worktrees!.patched, 15_000)
+                  const regression = await vitestRunner.runRegressionSuite('patched', worktrees!.patched, 15_000)
                   verificationExecutions = [base, pr, patched, regression]
                   return {
                     findingId: candidate.finding.id,

@@ -77,6 +77,13 @@ export const DashboardEventSchema = z.discriminatedUnion('type', [
     }),
   }),
   EventBaseSchema.extend({
+    type: z.literal('browser.scan.completed'),
+    payload: z.strictObject({
+      signalCount: z.number().int().nonnegative(),
+      ruleIds: z.array(z.string().min(1).max(80)).max(20),
+    }),
+  }),
+  EventBaseSchema.extend({
     type: z.literal('agent.started'),
     payload: AgentEventPayloadSchema,
   }),
@@ -149,13 +156,14 @@ export const DashboardExecutionSchema = z.strictObject({
   stderrExcerpt: z.string().max(4_000),
   totalTests: z.number().int().nonnegative().nullable(),
   failedTests: z.number().int().nonnegative().nullable(),
+  screenshotUrl: z.string().regex(/^\/api\/runs\/[A-Za-z0-9-]+\/artifacts\/[0-9a-f]{64}\/(base|pr|patched)\.png$/).nullable(),
 })
 export type DashboardExecution = z.infer<typeof DashboardExecutionSchema>
 
 export const DashboardFindingSchema = FindingEvidenceSchema.extend({
   affectedFiles: z.array(SafeRelativePathSchema).max(20),
   reproductionId: z.string().min(1).max(64),
-  runner: z.literal('vitest'),
+  runner: z.enum(['vitest', 'playwright']),
   timeoutMs: z.number().int().min(250).max(30_000),
 })
 export type DashboardFinding = z.infer<typeof DashboardFindingSchema>

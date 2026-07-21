@@ -31,6 +31,7 @@ export function agentRoleLabel(role: AgentRole): string {
     case 'change_mapper': return 'Change Mapper'
     case 'correctness_investigator': return 'Correctness Investigator'
     case 'security_investigator': return 'Security Investigator'
+    case 'browser_qa_investigator': return 'Browser QA Investigator'
     case 'patch_agent': return 'Patch Agent'
     case 'independent_verifier': return 'Independent Verifier'
   }

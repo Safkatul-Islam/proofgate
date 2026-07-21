@@ -1,5 +1,7 @@
 import type {
   AgentUsage,
+  BrowserInvestigatorResult,
+  BrowserSignal,
   ChangeMap,
   ExecutionStatus,
   FindingEvidence,
@@ -52,6 +54,12 @@ export interface AgentGateway {
     readonly context: PullRequestContext
     readonly prWorktreeRoot: string
   }): Promise<AgentCallResult<InvestigatorResult>>
+  investigateBrowser(input: {
+    readonly runId: string
+    readonly signal: BrowserSignal
+    readonly context: PullRequestContext
+    readonly prWorktreeRoot: string
+  }): Promise<AgentCallResult<BrowserInvestigatorResult>>
   proposePatch(input: {
     readonly runId: string
     readonly findings: readonly FindingEvidence[]

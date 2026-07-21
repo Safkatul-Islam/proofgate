@@ -1,5 +1,5 @@
 import type { DashboardExecution, DashboardFinding } from '@proofgate/contracts/dashboard'
-import { ArrowSquareOut, BracketsCurly, FileCode, Fingerprint, Timer } from '@phosphor-icons/react'
+import { ArrowSquareOut, BracketsCurly, FileCode, Fingerprint, ImageSquare, Timer } from '@phosphor-icons/react'
 import { latestExecutionsForFinding, verdictExplanation } from '../lib/evidence.ts'
 import { formatDuration, shortSha, verdictLabel } from '../lib/format.ts'
 import { StatusMark } from './StatusMark.tsx'
@@ -23,6 +23,10 @@ export function FindingInspector({
 
   const results = latestExecutionsForFinding(finding, executions)
   const inspected = results.patched ?? results.pr ?? results.base
+  const screenshots = (['base', 'pr', 'patched'] as const).flatMap((revision) => {
+    const execution = results[revision]
+    return execution?.screenshotUrl ? [{ revision, execution }] : []
+  })
   return (
     <section className="inspector panel" aria-labelledby="inspector-title">
       <div className="inspector__topline">
@@ -54,6 +58,26 @@ export function FindingInspector({
         <h3><FileCode aria-hidden="true" /> Affected files</h3>
         {finding.affectedFiles.map((file) => <code key={file} title={file}>{file}</code>)}
       </div>
+
+      {screenshots.length > 0 && (
+        <section className="browser-evidence" aria-labelledby="browser-evidence-title">
+          <h3 id="browser-evidence-title"><ImageSquare aria-hidden="true" /> Browser evidence</h3>
+          <div className="browser-evidence__strip">
+            {screenshots.map(({ revision, execution }) => (
+              <a
+                href={execution.screenshotUrl!}
+                key={revision}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open ${revision} browser evidence screenshot`}
+              >
+                <img src={execution.screenshotUrl!} alt={`${revision} revision after the immutable browser flow`} />
+                <span>{revision} · {execution.status}</span>
+              </a>
+            ))}
+          </div>
+        </section>
+      )}
 
       {inspected && (inspected.stdoutExcerpt || inspected.stderrExcerpt) && (
         <details className="execution-log">

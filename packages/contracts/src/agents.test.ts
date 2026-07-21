@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   ChangeMapSchema,
+  BrowserInvestigatorResultSchema,
+  BrowserSignalSchema,
   InvestigatorResultSchema,
   PatchProposalSchema,
   SecuritySignalSchema,
@@ -95,6 +97,35 @@ describe('agent contracts', () => {
       ...signal,
       affectedFiles: ['../outside.ts'],
     })).toThrow()
+  })
+
+  it('validates bounded browser signals and typed investigator flows', () => {
+    const signal = {
+      id: 'invoice-form-submit-handler',
+      ruleId: 'form-submit-handler-replaced',
+      title: 'Invoice submit handler replaced',
+      summary: 'The PR replaces submit handling with change handling.',
+      affectedFiles: ['src/main.ts'],
+      severity: 'high',
+      removedEvent: 'submit',
+      addedEvent: 'change',
+    }
+    expect(() => BrowserSignalSchema.parse(signal)).not.toThrow()
+    expect(() => BrowserInvestigatorResultSchema.parse({
+      signalId: signal.id,
+      severity: 'high',
+      confidence: 96,
+      reproduction: {
+        id: 'invoice-form-submit',
+        claim: 'Submitting the invoice form no longer updates the total.',
+        affectedFiles: ['src/main.ts'],
+        steps: [
+          { action: 'submit', locator: { by: 'id', value: 'invoice-form' } },
+          { action: 'expect_text', locator: { by: 'id', value: 'invoice-total' }, operator: 'not_equal', value: '$0.00' },
+        ],
+      },
+      rationale: 'The flow observes the form submission result.',
+    })).not.toThrow()
   })
 
   it('computes deterministic release recommendations', () => {

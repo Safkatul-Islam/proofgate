@@ -1,11 +1,12 @@
 import type { DashboardAgentRun, DashboardEvent, DashboardRunReport } from '@proofgate/contracts/dashboard'
-import { Check, CircleNotch, GitDiff, Hammer, MagnifyingGlass, ShieldCheck, ShieldWarning, X } from '@phosphor-icons/react'
+import { Browser as BrowserIcon, Check, CircleNotch, GitDiff, Hammer, MagnifyingGlass, ShieldCheck, ShieldWarning, X } from '@phosphor-icons/react'
 import { agentRoleLabel, formatDuration } from '../lib/format.ts'
 
 const roleIcon = {
   change_mapper: GitDiff,
   correctness_investigator: MagnifyingGlass,
   security_investigator: ShieldWarning,
+  browser_qa_investigator: BrowserIcon,
   patch_agent: Hammer,
   independent_verifier: ShieldCheck,
 }

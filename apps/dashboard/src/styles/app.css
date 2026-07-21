@@ -123,6 +123,15 @@ main { min-height: calc(100vh - 120px); padding: 0 var(--space-6) var(--space-12
 .affected-files code { display: block; padding: 5px 7px; overflow-wrap: anywhere; color: var(--text-muted); background: var(--surface-2); border-left: 2px solid var(--line-strong); font-size: var(--font-sm); }
 .affected-files code + code { margin-top: 3px; }
 .execution-log { margin-top: var(--space-3); }
+.browser-evidence { margin-top: var(--space-4); }
+.browser-evidence h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 var(--space-2); color: var(--text-muted); font-size: var(--font-sm); font-weight: 600; }
+.browser-evidence h3 svg { width: 14px; height: 14px; }
+.browser-evidence__strip { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; }
+.browser-evidence__strip a { min-width: 0; color: var(--text-muted); text-decoration: none; background: var(--canvas); }
+.browser-evidence__strip a + a { border-left: 1px solid var(--line); }
+.browser-evidence__strip a:hover img { opacity: .82; }
+.browser-evidence__strip img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; object-position: top; border-bottom: 1px solid var(--line); transition: opacity 180ms ease-out; }
+.browser-evidence__strip span { display: block; padding: 6px var(--space-2); overflow: hidden; font-family: var(--mono); font-size: var(--font-xs); text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
 .execution-log summary { min-height: 44px; display: flex; align-items: center; color: var(--text-muted); cursor: pointer; font-size: var(--font-sm); }
 .execution-log pre { max-height: 180px; margin: 0; padding: var(--space-3); overflow: auto; color: var(--text-muted); border: 1px solid var(--line); background: var(--canvas); font: .6rem/1.5 var(--mono); white-space: pre-wrap; }
 .uncertainty { margin-top: var(--space-3); padding: var(--space-3); border-left: 2px solid var(--amber); background: var(--amber-soft); }

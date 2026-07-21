@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { lstat, readFile, realpath } from 'node:fs/promises'
 import type { ServerResponse } from 'node:http'
+import { dirname, resolve } from 'node:path'
 import fastifyStatic from '@fastify/static'
 import {
   DashboardApiErrorSchema,
@@ -10,6 +12,7 @@ import {
 import fastify, { type FastifyInstance, type FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { EvidenceStore, type StoredRunReport } from '../store/evidence-store.ts'
+import { assertContainedPath } from '../runtime/path-policy.ts'
 import {
   DemoRunConflictError,
   DemoRunUnavailableError,
@@ -24,11 +27,16 @@ const RunParamsSchema = z.strictObject({
 const EventQuerySchema = z.strictObject({
   after: z.coerce.number().int().nonnegative().default(0),
 })
+const ArtifactParamsSchema = z.strictObject({
+  runId: z.string().min(1).max(80).regex(/^[A-Za-z0-9-]+$/),
+  '*': z.string().regex(/^[0-9a-f]{64}\/(base|pr|patched)\.png$/),
+})
 
 export interface DashboardServerOptions {
   readonly databasePath: string
   readonly coordinator: DemoRunCoordinator
   readonly staticRoot?: string
+  readonly runtimeRoot?: string
 }
 
 function apiError(error: string, code: string): { error: string; code: string } {
@@ -214,6 +222,53 @@ export async function createDashboardServer(
         return dashboardEvent ? [dashboardEvent] : []
       }),
     )
+  })
+
+  app.get('/api/runs/:runId/artifacts/*', async (request, reply) => {
+    const { runId, '*': artifactPath } = ArtifactParamsSchema.parse(request.params)
+    const report = findRun(options.databasePath, runId)
+    if (!report) {
+      return reply.code(404).send(apiError('Run not found.', 'run_not_found'))
+    }
+    const reproductions = new Map(report.reproductions.map((entry) => [entry.hash, entry.spec]))
+    const authorized = report.executions.some((execution) =>
+      execution.reportPath === artifactPath &&
+      reproductions.get(execution.reproductionHash)?.runner === 'playwright',
+    )
+    if (!authorized) {
+      return reply.code(404).send(apiError('Evidence artifact not found.', 'artifact_not_found'))
+    }
+
+    const runtimeRoot = options.runtimeRoot ?? dirname(options.databasePath)
+    const evidenceRoot = assertContainedPath(
+      runtimeRoot,
+      resolve(runtimeRoot, 'runs', runId, 'evidence'),
+    )
+    const absolutePath = assertContainedPath(evidenceRoot, resolve(evidenceRoot, artifactPath), {
+      allowRoot: false,
+    })
+    try {
+      const stats = await lstat(absolutePath)
+      if (!stats.isFile() || stats.isSymbolicLink()) {
+        return reply.code(404).send(apiError('Evidence artifact not found.', 'artifact_not_found'))
+      }
+      const canonicalRoot = await realpath(evidenceRoot)
+      const canonicalPath = assertContainedPath(canonicalRoot, await realpath(absolutePath), {
+        allowRoot: false,
+      })
+      if (canonicalPath.toLowerCase() !== absolutePath.toLowerCase()) {
+        return reply.code(404).send(apiError('Evidence artifact not found.', 'artifact_not_found'))
+      }
+      return reply
+        .header('Cache-Control', 'private, no-store')
+        .type('image/png')
+        .send(await readFile(absolutePath))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return reply.code(404).send(apiError('Evidence artifact not found.', 'artifact_not_found'))
+      }
+      throw error
+    }
   })
 
   app.get('/api/runs/:runId/stream', async (request, reply) => {

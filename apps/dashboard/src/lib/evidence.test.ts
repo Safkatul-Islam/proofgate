@@ -37,6 +37,7 @@ describe('dashboard evidence helpers', () => {
       stderrExcerpt: '',
       totalTests: 1,
       failedTests: revision === 'pr' ? 1 : 0,
+      screenshotUrl: null,
     })
     const result = latestExecutionsForFinding(finding, [
       execution('base', '2026-07-20T12:00:01.000Z'),

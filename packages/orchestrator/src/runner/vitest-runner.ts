@@ -74,6 +74,10 @@ export class VitestReproductionRunner {
     revision: RevisionRole,
     worktreeRoot: string,
   ): Promise<ExecutionResult> {
+    if (reproduction.spec.runner !== 'vitest') {
+      throw new Error('Vitest runner received a non-Vitest reproduction')
+    }
+    const spec = reproduction.spec
     const artifactRoot = assertContainedPath(
       worktreeRoot,
       resolve(worktreeRoot, REPRODUCTION_ROOT),
@@ -91,7 +95,7 @@ export class VitestReproductionRunner {
       )
       await writeFile(configPath, REPRODUCTION_CONFIG, { encoding: 'utf8', flag: 'wx' })
 
-      for (const file of reproduction.spec.files) {
+      for (const file of spec.files) {
         const destination = assertContainedPath(worktreeRoot, resolve(worktreeRoot, file.path))
         assertContainedPath(artifactRoot, destination, { allowRoot: false })
         await mkdir(dirname(destination), { recursive: true })
@@ -102,9 +106,9 @@ export class VitestReproductionRunner {
         reproductionHash: reproduction.hash,
         revision,
         worktreeRoot,
-        timeoutMs: reproduction.spec.timeoutMs,
-        env: reproduction.spec.env,
-        testPath: reproduction.spec.args[1],
+        timeoutMs: spec.timeoutMs,
+        env: spec.env,
+        testPath: spec.args[1],
         configPath,
       })
     } finally {

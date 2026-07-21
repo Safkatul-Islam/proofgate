@@ -27,7 +27,10 @@ describe('reproduction validation', () => {
 
     expect(first.hash).toBe(second.hash)
     expect(Object.isFrozen(first.spec)).toBe(true)
-    expect(Object.isFrozen(first.spec.files)).toBe(true)
+    expect(first.spec.runner).toBe('vitest')
+    if (first.spec.runner === 'vitest') {
+      expect(Object.isFrozen(first.spec.files)).toBe(true)
+    }
   })
 
   it.each([
@@ -46,5 +49,34 @@ describe('reproduction validation', () => {
     ['raw extra field', { ...validSpec, command: 'rm -rf .' }],
   ])('rejects %s', (_label, candidate) => {
     expect(() => validateReproductionSpec(candidate)).toThrow()
+  })
+
+  it('accepts a bounded immutable Playwright flow and rejects executable browser input', () => {
+    const browserSpec = {
+      id: 'invoice-form-submit',
+      claim: 'Submitting the invoice form no longer updates the total.',
+      category: 'runtime',
+      affectedFiles: ['src/main.ts'],
+      runner: 'playwright',
+      cwd: '.',
+      steps: [
+        { action: 'submit', locator: { by: 'id', value: 'invoice-form' } },
+        { action: 'expect_text', locator: { by: 'id', value: 'invoice-total' }, operator: 'not_equal', value: '$0.00' },
+      ],
+      expectedOutcome: 'pass',
+      timeoutMs: 10_000,
+      env: { CI: 'true' },
+    } as const
+
+    const validated = validateReproductionSpec(browserSpec)
+    expect(validated.spec.runner).toBe('playwright')
+    expect(() => validateReproductionSpec({
+      ...browserSpec,
+      steps: [{ action: 'evaluate', script: 'process.exit(1)' }, ...browserSpec.steps],
+    })).toThrow()
+    expect(() => validateReproductionSpec({
+      ...browserSpec,
+      steps: [{ action: 'submit', locator: { by: 'css', value: 'body *' } }, browserSpec.steps[1]],
+    })).toThrow()
   })
 })

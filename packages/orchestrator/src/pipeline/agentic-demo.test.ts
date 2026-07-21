@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import type {
+  BrowserInvestigatorResult,
   ChangeMap,
   InvestigatorResult,
   PatchProposal,
@@ -199,11 +200,40 @@ class FakeAgentGateway implements AgentGateway {
     )
   }
 
+  async investigateBrowser(input: Parameters<AgentGateway['investigateBrowser']>[0]) {
+    if (input.signal.ruleId !== 'form-submit-handler-replaced') {
+      throw new Error('Unexpected browser signal')
+    }
+    if (!input.context.files.some((file) => file.path === 'index.html')) {
+      throw new Error('Browser investigator did not receive index.html context')
+    }
+    return this.result(
+      'browser_qa_investigator',
+      PROMPT_VERSIONS.browserInvestigator,
+      {
+        signalId: input.signal.id,
+        severity: 'high',
+        confidence: 97,
+        reproduction: {
+          id: 'invoice-form-submit',
+          claim: 'Submitting the invoice form no longer updates the rendered total.',
+          affectedFiles: ['src/main.ts'],
+          steps: [
+            { action: 'submit', locator: { by: 'id', value: 'invoice-form' } },
+            { action: 'expect_text', locator: { by: 'id', value: 'invoice-total' }, operator: 'not_equal', value: '$0.00' },
+          ],
+        },
+        rationale: 'The flow exercises explicit form submission and observes the total output.',
+      } satisfies BrowserInvestigatorResult,
+    )
+  }
+
   async proposePatch(input: Parameters<AgentGateway['proposePatch']>[0]) {
     const invoice = input.files.find((file) => file.path === 'src/invoice.ts')
+    const main = input.files.find((file) => file.path === 'src/main.ts')
     const security = input.files.find((file) => file.path === 'src/security.ts')
-    if (!invoice || !security) {
-      throw new Error('Expected invoice and security source context')
+    if (!invoice || !main || !security) {
+      throw new Error('Expected invoice, browser, and security source context')
     }
     const invoiceContent = invoice.content.replace(
       'return Math.floor(subtotal * discountRate * 100) / 100',
@@ -218,11 +248,16 @@ class FakeAgentGateway implements AgentGateway {
 
   return invoice`,
     )
+    const mainContent = main.content.replace(
+      "form.addEventListener('change', (event) => {",
+      "form.addEventListener('submit', (event) => {",
+    )
     const output: PatchProposal = {
       findingIds: input.findings.map((finding) => finding.id),
-      summary: 'Restore nearest-cent rounding and invoice ownership enforcement.',
+      summary: 'Restore nearest-cent rounding, form submission, and invoice ownership enforcement.',
       edits: [
         { path: invoice.path, expectedSha256: invoice.sha256, content: invoiceContent },
+        { path: main.path, expectedSha256: main.sha256, content: mainContent },
         { path: security.path, expectedSha256: security.sha256, content: securityContent },
       ],
       risks: ['The changes restore the two removed guards without altering public signatures.'],
@@ -283,6 +318,7 @@ describe('agentic demo pipeline', () => {
     expect(verdicts).toEqual({
       'cross-tenant-invoice-access': 'resolved',
       'discount-rounding': 'resolved',
+      'invoice-form-submit': 'resolved',
       'late-fee-zero-balance': 'pre_existing_defect',
       'safe-note-rendering': 'rejected_unreproduced',
     })
@@ -294,15 +330,17 @@ describe('agentic demo pipeline', () => {
       'correctness_investigator',
       'correctness_investigator',
       'security_investigator',
+      'browser_qa_investigator',
       'patch_agent',
+      'independent_verifier',
       'independent_verifier',
       'independent_verifier',
     ])
     expect(gateway.maxActiveInvestigators).toBe(3)
     expect(result.report.run.patchedSha).toMatch(/^[0-9a-f]{40}$/)
-    expect(result.report.events.filter((event) => event.type === 'agent.started')).toHaveLength(8)
-    expect(result.report.events.filter((event) => event.type === 'agent.completed')).toHaveLength(8)
-    expect(result.report.events.filter((event) => event.type === 'execution.completed')).toHaveLength(16)
+    expect(result.report.events.filter((event) => event.type === 'agent.started')).toHaveLength(10)
+    expect(result.report.events.filter((event) => event.type === 'agent.completed')).toHaveLength(10)
+    expect(result.report.events.filter((event) => event.type === 'execution.completed')).toHaveLength(22)
   }, 30_000)
 
   it('refines one conclusively unreproduced changed-behavior hypothesis', async () => {
@@ -324,10 +362,12 @@ describe('agentic demo pipeline', () => {
       'rejected_unreproduced',
       'resolved',
       'resolved',
+      'resolved',
     ])
     expect(result.report.agentRuns.filter((run) => run.role === 'correctness_investigator')).toHaveLength(4)
     expect(result.report.agentRuns.some((run) => run.role === 'patch_agent')).toBe(true)
     expect(result.report.agentRuns.some((run) => run.role === 'security_investigator')).toBe(true)
+    expect(result.report.agentRuns.some((run) => run.role === 'browser_qa_investigator')).toBe(true)
     expect(result.report.agentRuns.some((run) => run.role === 'independent_verifier')).toBe(true)
   }, 30_000)
 })

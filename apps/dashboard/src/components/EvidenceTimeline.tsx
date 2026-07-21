@@ -8,6 +8,7 @@ function describe(event: DashboardEvent): { title: string, detail: string } {
     case 'stage.started': return { title: event.payload.label, detail: 'Stage started' }
     case 'stage.completed': return { title: event.payload.label, detail: 'Stage completed' }
     case 'security.scan.completed': return { title: 'Local security scan complete', detail: `${event.payload.signalCount} bounded signal${event.payload.signalCount === 1 ? '' : 's'}` }
+    case 'browser.scan.completed': return { title: 'Browser impact scan complete', detail: `${event.payload.signalCount} bounded signal${event.payload.signalCount === 1 ? '' : 's'}` }
     case 'agent.started': return { title: `${agentRoleLabel(event.payload.role)} started`, detail: event.payload.taskId ?? event.payload.label }
     case 'agent.completed': return { title: `${agentRoleLabel(event.payload.role)} completed`, detail: `${formatDuration(event.payload.durationMs)} · ${event.payload.retryCount} retries` }
     case 'agent.failed': return { title: `${agentRoleLabel(event.payload.role)} failed`, detail: event.payload.message }
@@ -25,7 +26,7 @@ function describe(event: DashboardEvent): { title: string, detail: string } {
 function EventIcon({ event }: { event: DashboardEvent }) {
   if (event.type === 'run.failed' || event.type === 'agent.failed') return <Warning aria-hidden="true" />
   if (event.type === 'run.completed' || event.type === 'stage.completed' || event.type === 'agent.completed') return <Check aria-hidden="true" />
-  if (event.type === 'security.scan.completed' || event.type === 'execution.completed' || event.type === 'finding.classified' || event.type === 'finding.verified') return <Lightning aria-hidden="true" />
+  if (event.type === 'security.scan.completed' || event.type === 'browser.scan.completed' || event.type === 'execution.completed' || event.type === 'finding.classified' || event.type === 'finding.verified') return <Lightning aria-hidden="true" />
   return <Clock aria-hidden="true" />
 }
 

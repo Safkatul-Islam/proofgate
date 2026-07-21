@@ -20,7 +20,7 @@ export const ReproductionFileSchema = z
 
 const EnvironmentKeySchema = z.enum(['CI', 'NO_COLOR', 'TZ'])
 
-export const ReproductionSpecSchema = z
+export const VitestReproductionSpecSchema = z
   .strictObject({
     id: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
     claim: z.string().min(1).max(500),
@@ -53,6 +53,44 @@ export const ReproductionSpecSchema = z
     }
   })
   .readonly()
+
+export const BrowserLocatorSchema = z.strictObject({
+  by: z.literal('id'),
+  value: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+}).readonly()
+
+export const BrowserStepSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('submit'),
+    locator: BrowserLocatorSchema,
+  }),
+  z.strictObject({
+    action: z.literal('expect_text'),
+    locator: BrowserLocatorSchema,
+    operator: z.enum(['equal', 'not_equal']),
+    value: z.string().min(1).max(200),
+  }),
+]).readonly()
+
+export const BrowserReproductionSpecSchema = z
+  .strictObject({
+    id: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
+    claim: z.string().min(1).max(500),
+    category: z.literal('runtime'),
+    affectedFiles: z.array(SafeRelativePathSchema).min(1).max(20),
+    runner: z.literal('playwright'),
+    cwd: z.literal('.'),
+    steps: z.array(BrowserStepSchema).min(2).max(6),
+    expectedOutcome: z.literal('pass'),
+    timeoutMs: z.number().int().min(1_000).max(30_000),
+    env: z.partialRecord(EnvironmentKeySchema, z.string().max(200)),
+  })
+  .readonly()
+
+export const ReproductionSpecSchema = z.discriminatedUnion('runner', [
+  VitestReproductionSpecSchema,
+  BrowserReproductionSpecSchema,
+])
 
 export type ReproductionSpec = z.infer<typeof ReproductionSpecSchema>
 

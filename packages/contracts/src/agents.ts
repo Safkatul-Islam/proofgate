@@ -6,6 +6,7 @@ export const AgentRoleSchema = z.enum([
   'change_mapper',
   'correctness_investigator',
   'security_investigator',
+  'browser_qa_investigator',
   'patch_agent',
   'independent_verifier',
 ])
@@ -79,6 +80,52 @@ export const SecuritySignalSchema = z.strictObject({
   removedLines: z.array(z.string().min(1).max(300)).min(1).max(12),
 })
 export type SecuritySignal = z.infer<typeof SecuritySignalSchema>
+
+export const BrowserSignalSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
+  ruleId: z.literal('form-submit-handler-replaced'),
+  title: z.string().min(1).max(160),
+  summary: z.string().min(1).max(500),
+  affectedFiles: z.array(SafeRelativePathSchema).min(1).max(4),
+  severity: SeveritySchema,
+  removedEvent: z.literal('submit'),
+  addedEvent: z.literal('change'),
+})
+export type BrowserSignal = z.infer<typeof BrowserSignalSchema>
+
+export const BrowserFlowProposalSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
+  claim: z.string().min(1).max(500),
+  affectedFiles: z.array(SafeRelativePathSchema).min(1).max(4),
+  steps: z.array(z.discriminatedUnion('action', [
+    z.strictObject({
+      action: z.literal('submit'),
+      locator: z.strictObject({
+        by: z.literal('id'),
+        value: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+      }),
+    }),
+    z.strictObject({
+      action: z.literal('expect_text'),
+      locator: z.strictObject({
+        by: z.literal('id'),
+        value: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/),
+      }),
+      operator: z.enum(['equal', 'not_equal']),
+      value: z.string().min(1).max(200),
+    }),
+  ])).min(2).max(6),
+})
+export type BrowserFlowProposal = z.infer<typeof BrowserFlowProposalSchema>
+
+export const BrowserInvestigatorResultSchema = z.strictObject({
+  signalId: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
+  severity: SeveritySchema,
+  confidence: z.number().int().min(0).max(100),
+  reproduction: BrowserFlowProposalSchema,
+  rationale: z.string().min(1).max(1_000),
+})
+export type BrowserInvestigatorResult = z.infer<typeof BrowserInvestigatorResultSchema>
 
 export const AgentUsageSchema = z.strictObject({
   requests: z.number().int().nonnegative(),

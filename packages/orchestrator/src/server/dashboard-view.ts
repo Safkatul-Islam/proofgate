@@ -56,6 +56,12 @@ export function toDashboardRunReport(report: StoredRunReport): DashboardRunRepor
       stderrExcerpt: redactLog(execution.stderr),
       totalTests: execution.totalTests,
       failedTests: execution.failedTests,
+      screenshotUrl:
+        reproductions.get(execution.reproductionHash)?.runner === 'playwright' &&
+        execution.reportPath !== null &&
+        /^[0-9a-f]{64}\/(base|pr|patched)\.png$/.test(execution.reportPath)
+          ? `/api/runs/${report.run.id}/artifacts/${execution.reportPath}`
+          : null,
     })),
     events: dashboardEvents(report),
     agentRuns: report.agentRuns.map((agentRun) => ({

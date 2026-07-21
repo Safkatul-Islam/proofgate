@@ -10,6 +10,7 @@ import {
 } from '@openai/agents'
 import {
   AgentUsageSchema,
+  BrowserInvestigatorResultSchema,
   ChangeMapSchema,
   InvestigatorResultSchema,
   PatchProposalSchema,
@@ -24,7 +25,9 @@ import {
   assertValidP0CInvestigatorResult,
 } from '../pipeline/p0c-output-policy.ts'
 import { assertValidP1SecurityResult } from '../pipeline/p1-security-output-policy.ts'
+import { assertValidP2BrowserResult } from '../pipeline/p2-browser-output-policy.ts'
 import {
+  BROWSER_QA_INVESTIGATOR_INSTRUCTIONS,
   CHANGE_MAPPER_INSTRUCTIONS,
   INVESTIGATOR_INSTRUCTIONS,
   PATCH_AGENT_INSTRUCTIONS,
@@ -66,7 +69,7 @@ export class OpenAIAgentGateway implements AgentGateway {
     }
     return await withTrace('proofgate PR verification', async () => await operation(), {
       groupId: runId,
-      metadata: { runId, fixture: 'demo-invoice', milestone: 'P1' },
+      metadata: { runId, fixture: 'demo-invoice', milestone: 'P2' },
     })
   }
 
@@ -138,6 +141,28 @@ export class OpenAIAgentGateway implements AgentGateway {
       },
       tools: [],
       validateOutput: (output) => assertValidP1SecurityResult(input.signal, output),
+    })
+  }
+
+  async investigateBrowser(input: Parameters<AgentGateway['investigateBrowser']>[0]) {
+    const relevantDiff = input.context.diff
+      .split(/(?=^diff --git )/m)
+      .filter((section) => section.startsWith('diff --git a/src/main.ts b/src/main.ts'))
+      .join('')
+    const allowedPaths = new Set([...input.signal.affectedFiles, 'index.html'])
+    const targetFiles = input.context.files.filter((file) => allowedPaths.has(file.path))
+    return await this.runStructured({
+      name: `Browser QA Investigator: ${input.signal.id}`,
+      instructions: BROWSER_QA_INVESTIGATOR_INSTRUCTIONS,
+      outputSchema: BrowserInvestigatorResultSchema,
+      promptVersion: PROMPT_VERSIONS.browserInvestigator,
+      input: {
+        signal: input.signal,
+        targetFiles,
+        relevantDiff,
+      },
+      tools: [],
+      validateOutput: (output) => assertValidP2BrowserResult(input.signal, output),
     })
   }
 

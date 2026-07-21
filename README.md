@@ -2,15 +2,17 @@
 
 proofgate is an evidence-first release gate for pull requests. Its target workflow reproduces alleged regressions on the base revision, the pull-request revision, and an isolated patched revision before presenting a causal verdict to a human reviewer.
 
-This repository has reached milestone **P1: Security Investigator**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, persists an audit trail in SQLite, and streams the real run to a local human review dashboard.
+This repository has reached milestone **P2: Browser QA Investigator**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable Vitest and Playwright reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, persists an audit trail in SQLite, and streams the real run to a local human review dashboard.
 
-The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Security Investigator, a Patch Agent, and an Independent Verifier. Deterministic TypeScript owns concurrency, retries, local security scanning, worktrees, reproduction execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
+The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Security Investigator, a Browser QA Investigator, a Patch Agent, and Independent Verifiers. Deterministic TypeScript owns concurrency, retries, local scanners, worktrees, Vitest and Playwright execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, browser screenshots, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
 
 ## Prerequisites
 
 - Node.js 24.11.0
 - pnpm 10.33.2
 - Git
+
+`pnpm install` also installs the pinned Playwright Chromium runtime under the ignored `.proofgate/playwright` directory. The first install downloads roughly 300 MB of browser assets.
 
 On Windows PowerShell, use `pnpm.cmd` so setup does not depend on PowerShell execution-policy changes.
 
@@ -53,13 +55,15 @@ Each investigator receives the task-relevant removed and added diff, so it can c
 
 P1 adds a deterministic local authorization rule that detects deletion of the seeded invoice-owner guard. Its bounded signal is triaged by a separate Security Investigator into a safe Vitest reproduction. The signal alone never becomes a finding: the identical authorization test must pass on Base, fail on the PR, and pass after the isolated candidate patch. Registry advisories are not used as demo proof.
 
+P2 adds a deterministic browser-impact rule for the seeded form-event change. A separate Browser QA Investigator converts that lead into a schema-validated flow containing only allowlisted form submission and text observation steps. Deterministic Playwright code runs the same immutable flow on Base, PR, and Patched, captures a screenshot for each revision, and feeds the results through the existing tribunal and Independent Verifier. The model cannot return executable browser code, selectors outside the ID allowlist, external URLs, or shell commands.
+
 To run the live agent pipeline without the dashboard, use `pnpm.cmd demo:agentic`. To work on the frontend with hot reload, run `pnpm.cmd dashboard:serve` in one terminal and `pnpm.cmd dashboard:dev` in another.
 
 Model-authored reproductions are schema validated and pass a restrictive TypeScript policy before execution. They run with a minimal environment, fixed Vitest arguments, explicit timeouts, and no model-produced shell command. Candidate patches are hash-bound full-file replacements restricted to confirmed changed TypeScript source files in the disposable patched worktree.
 
 ## Current limitations
 
-- P1 supports the tracked seeded repository and one active local run at a time.
+- P2 supports the tracked seeded repository, Chromium desktop flows, and one active local run at a time.
 - Human review is an append-only local record; exporting or pushing a candidate patch is intentionally not implemented.
-- The local security scanner currently contains one stable fixture-oriented authorization rule; Browser QA and GitHub Checks are later milestones.
+- The local scanners currently contain one stable fixture-oriented authorization rule and one browser-impact rule; GitHub Checks are a later milestone.
 - Authentication and hosted multi-user operation are out of scope; the server accepts loopback traffic only.
