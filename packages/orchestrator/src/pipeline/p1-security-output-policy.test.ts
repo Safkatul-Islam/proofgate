@@ -1,6 +1,9 @@
 import type { InvestigatorResult, SecuritySignal } from '@proofgate/contracts'
 import { describe, expect, it } from 'vitest'
-import { assertValidP1SecurityResult } from './p1-security-output-policy.ts'
+import {
+  assertValidP1SecurityResult,
+  normalizeP1SecurityResult,
+} from './p1-security-output-policy.ts'
 
 const signal: SecuritySignal = {
   id: 'invoice-owner-guard-removed',
@@ -33,6 +36,18 @@ describe('invoice authorization', () => {
 describe('P1 security output policy', () => {
   it('accepts a safe reproduction bound to the scanner signal', () => {
     expect(() => assertValidP1SecurityResult(signal, result)).not.toThrow()
+  })
+
+  it('guarantees the scanner signal files when the model omits them', () => {
+    const missingFile: InvestigatorResult = {
+      ...result,
+      reproduction: { ...result.reproduction, affectedFiles: ['src/other.ts'] },
+    }
+    const normalized = normalizeP1SecurityResult(signal, missingFile)
+    expect(normalized.reproduction.affectedFiles).toContain('src/security.ts')
+    // Original is untouched (immutable normalization).
+    expect(missingFile.reproduction.affectedFiles).toEqual(['src/other.ts'])
+    expect(() => assertValidP1SecurityResult(signal, normalized)).not.toThrow()
   })
 
   it('rejects a result that targets a different task or product import', () => {

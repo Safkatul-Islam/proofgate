@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { BrowserInvestigatorResult, BrowserSignal } from '@proofgate/contracts'
-import { assertValidP2BrowserResult } from './p2-browser-output-policy.ts'
+import {
+  assertValidP2BrowserResult,
+  normalizeP2BrowserResult,
+} from './p2-browser-output-policy.ts'
 
 const signal: BrowserSignal = {
   id: 'invoice-form-submit-handler',
@@ -32,6 +35,18 @@ const result: BrowserInvestigatorResult = {
 describe('P2 browser output policy', () => {
   it('accepts the bounded seeded browser flow', () => {
     expect(() => assertValidP2BrowserResult(signal, result)).not.toThrow()
+  })
+
+  it('guarantees the scanner signal files when the model omits them', () => {
+    const missingFile: BrowserInvestigatorResult = {
+      ...result,
+      reproduction: { ...result.reproduction, affectedFiles: ['src/other.ts'] },
+    }
+    const normalized = normalizeP2BrowserResult(signal, missingFile)
+    expect(normalized.reproduction.affectedFiles).toContain('src/main.ts')
+    // Original is untouched (immutable normalization).
+    expect(missingFile.reproduction.affectedFiles).toEqual(['src/other.ts'])
+    expect(() => assertValidP2BrowserResult(signal, normalized)).not.toThrow()
   })
 
   it.each([

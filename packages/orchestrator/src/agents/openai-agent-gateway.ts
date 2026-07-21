@@ -25,8 +25,14 @@ import {
   assertValidP0CInvestigatorResult,
   normalizeP0CInvestigatorResult,
 } from '../pipeline/p0c-output-policy.ts'
-import { assertValidP1SecurityResult } from '../pipeline/p1-security-output-policy.ts'
-import { assertValidP2BrowserResult } from '../pipeline/p2-browser-output-policy.ts'
+import {
+  assertValidP1SecurityResult,
+  normalizeP1SecurityResult,
+} from '../pipeline/p1-security-output-policy.ts'
+import {
+  assertValidP2BrowserResult,
+  normalizeP2BrowserResult,
+} from '../pipeline/p2-browser-output-policy.ts'
 import {
   BROWSER_QA_INVESTIGATOR_INSTRUCTIONS,
   CHANGE_MAPPER_INSTRUCTIONS,
@@ -142,6 +148,7 @@ export class OpenAIAgentGateway implements AgentGateway {
         relevantDiff,
       },
       tools: [],
+      normalizeOutput: (output) => normalizeP1SecurityResult(input.signal, output),
       validateOutput: (output) => assertValidP1SecurityResult(input.signal, output),
     })
   }
@@ -164,6 +171,7 @@ export class OpenAIAgentGateway implements AgentGateway {
         relevantDiff,
       },
       tools: [],
+      normalizeOutput: (output) => normalizeP2BrowserResult(input.signal, output),
       validateOutput: (output) => assertValidP2BrowserResult(input.signal, output),
     })
   }

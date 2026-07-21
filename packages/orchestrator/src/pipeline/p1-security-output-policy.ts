@@ -6,6 +6,22 @@ import {
 } from '@proofgate/contracts'
 import { assertSafeModelTest } from './reproduction-policy.ts'
 
+// The signal's affected files are deterministic scanner output, so guarantee
+// they are present rather than aborting the run when the model omits one. The
+// authorization test content is still independently validated below.
+export function normalizeP1SecurityResult(
+  signal: SecuritySignal,
+  result: InvestigatorResult,
+): InvestigatorResult {
+  const affectedFiles = Array.from(
+    new Set([...result.reproduction.affectedFiles, ...signal.affectedFiles]),
+  )
+  return {
+    ...result,
+    reproduction: { ...result.reproduction, affectedFiles },
+  }
+}
+
 export function assertValidP1SecurityResult(
   signal: SecuritySignal,
   result: InvestigatorResult,

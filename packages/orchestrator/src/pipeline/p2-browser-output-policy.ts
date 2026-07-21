@@ -5,6 +5,23 @@ import {
   type BrowserSignal,
 } from '@proofgate/contracts'
 
+// The signal's affected files are deterministic scanner output, so guarantee
+// they are present instead of aborting the run on a metadata omission. The
+// bounded step shape (submit #invoice-form, assert #invoice-total changes) is
+// genuine model logic and stays a hard validation below.
+export function normalizeP2BrowserResult(
+  signal: BrowserSignal,
+  result: BrowserInvestigatorResult,
+): BrowserInvestigatorResult {
+  const affectedFiles = Array.from(
+    new Set([...result.reproduction.affectedFiles, ...signal.affectedFiles]),
+  )
+  return {
+    ...result,
+    reproduction: { ...result.reproduction, affectedFiles },
+  }
+}
+
 export function assertValidP2BrowserResult(
   signal: BrowserSignal,
   result: BrowserInvestigatorResult,
