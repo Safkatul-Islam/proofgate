@@ -30,6 +30,7 @@ export function agentRoleLabel(role: AgentRole): string {
   switch (role) {
     case 'change_mapper': return 'Change Mapper'
     case 'correctness_investigator': return 'Correctness Investigator'
+    case 'security_investigator': return 'Security Investigator'
     case 'patch_agent': return 'Patch Agent'
     case 'independent_verifier': return 'Independent Verifier'
   }

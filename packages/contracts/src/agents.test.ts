@@ -3,6 +3,7 @@ import {
   ChangeMapSchema,
   InvestigatorResultSchema,
   PatchProposalSchema,
+  SecuritySignalSchema,
   recommendRelease,
 } from './index.ts'
 
@@ -71,6 +72,28 @@ describe('agent contracts', () => {
       summary: 'Patch',
       edits: [{ path: '../outside.ts', expectedSha256: '0'.repeat(64), content: 'x' }],
       risks: [],
+    })).toThrow()
+  })
+
+  it('validates bounded local security scanner signals', () => {
+    const signal = {
+      id: 'invoice-owner-guard',
+      ruleId: 'authorization-guard-removed',
+      title: 'Invoice owner guard removed',
+      summary: 'A PR deletion removes the owner mismatch branch.',
+      affectedFiles: ['src/security.ts'],
+      severity: 'high',
+      removedLines: [
+        'if (invoice.ownerId !== viewerId) {',
+        'return null',
+        '}',
+      ],
+    }
+
+    expect(() => SecuritySignalSchema.parse(signal)).not.toThrow()
+    expect(() => SecuritySignalSchema.parse({
+      ...signal,
+      affectedFiles: ['../outside.ts'],
     })).toThrow()
   })
 

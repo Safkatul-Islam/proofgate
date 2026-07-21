@@ -5,6 +5,7 @@ import { SafeRelativePathSchema } from './path.ts'
 export const AgentRoleSchema = z.enum([
   'change_mapper',
   'correctness_investigator',
+  'security_investigator',
   'patch_agent',
   'independent_verifier',
 ])
@@ -67,6 +68,17 @@ export const InvestigatorResultSchema = z.strictObject({
   rationale: z.string().min(1).max(1_000),
 })
 export type InvestigatorResult = z.infer<typeof InvestigatorResultSchema>
+
+export const SecuritySignalSchema = z.strictObject({
+  id: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
+  ruleId: z.literal('authorization-guard-removed'),
+  title: z.string().min(1).max(160),
+  summary: z.string().min(1).max(500),
+  affectedFiles: z.array(SafeRelativePathSchema).min(1).max(4),
+  severity: SeveritySchema,
+  removedLines: z.array(z.string().min(1).max(300)).min(1).max(12),
+})
+export type SecuritySignal = z.infer<typeof SecuritySignalSchema>
 
 export const AgentUsageSchema = z.strictObject({
   requests: z.number().int().nonnegative(),

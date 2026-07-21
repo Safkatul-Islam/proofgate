@@ -2,9 +2,9 @@
 
 proofgate is an evidence-first release gate for pull requests. Its target workflow reproduces alleged regressions on the base revision, the pull-request revision, and an isolated patched revision before presenting a causal verdict to a human reviewer.
 
-This repository has reached milestone **P0D: evidence dashboard**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, persists an audit trail in SQLite, and streams the real run to a local human review dashboard.
+This repository has reached milestone **P1: Security Investigator**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, persists an audit trail in SQLite, and streams the real run to a local human review dashboard.
 
-The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Patch Agent, and an Independent Verifier. Deterministic TypeScript owns concurrency, retries, worktrees, reproduction execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
+The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Security Investigator, a Patch Agent, and an Independent Verifier. Deterministic TypeScript owns concurrency, retries, local security scanning, worktrees, reproduction execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
 
 ## Prerequisites
 
@@ -51,13 +51,15 @@ The live path makes real OpenAI API calls and has no mock or prerecorded fallbac
 
 Each investigator receives the task-relevant removed and added diff, so it can challenge an incorrect mapper hypothesis instead of treating it as truth. If the primary changed-behavior reproduction still passes conclusively on the PR, deterministic orchestration permits exactly one bounded refinement with the prior execution evidence. The original rejected candidate remains in the ledger, and the refinement must independently pass the same tribunal before it can reach the Patch Agent.
 
+P1 adds a deterministic local authorization rule that detects deletion of the seeded invoice-owner guard. Its bounded signal is triaged by a separate Security Investigator into a safe Vitest reproduction. The signal alone never becomes a finding: the identical authorization test must pass on Base, fail on the PR, and pass after the isolated candidate patch. Registry advisories are not used as demo proof.
+
 To run the live agent pipeline without the dashboard, use `pnpm.cmd demo:agentic`. To work on the frontend with hot reload, run `pnpm.cmd dashboard:serve` in one terminal and `pnpm.cmd dashboard:dev` in another.
 
 Model-authored reproductions are schema validated and pass a restrictive TypeScript policy before execution. They run with a minimal environment, fixed Vitest arguments, explicit timeouts, and no model-produced shell command. Candidate patches are hash-bound full-file replacements restricted to confirmed changed TypeScript source files in the disposable patched worktree.
 
 ## Current limitations
 
-- P0D supports the tracked seeded repository and one active local run at a time.
+- P1 supports the tracked seeded repository and one active local run at a time.
 - Human review is an append-only local record; exporting or pushing a candidate patch is intentionally not implemented.
-- Security Investigator, Browser QA, and GitHub Checks are later milestones and are not represented as active agent lanes.
+- The local security scanner currently contains one stable fixture-oriented authorization rule; Browser QA and GitHub Checks are later milestones.
 - Authentication and hosted multi-user operation are out of scope; the server accepts loopback traffic only.

@@ -6,6 +6,7 @@ import type {
   InvestigationTask,
   InvestigatorResult,
   PatchProposal,
+  SecuritySignal,
   ValidatedReproduction,
   VerificationAssessment,
 } from '@proofgate/contracts'
@@ -45,9 +46,16 @@ export interface AgentGateway {
     readonly prWorktreeRoot: string
     readonly previousAttempt?: InvestigatorPreviousAttempt
   }): Promise<AgentCallResult<InvestigatorResult>>
+  investigateSecurity(input: {
+    readonly runId: string
+    readonly signal: SecuritySignal
+    readonly context: PullRequestContext
+    readonly prWorktreeRoot: string
+  }): Promise<AgentCallResult<InvestigatorResult>>
   proposePatch(input: {
     readonly runId: string
     readonly findings: readonly FindingEvidence[]
+    readonly affectedFilesByFinding: Readonly<Record<string, readonly string[]>>
     readonly files: readonly RepositoryFileContext[]
     readonly patchedWorktreeRoot: string
   }): Promise<AgentCallResult<PatchProposal>>

@@ -70,6 +70,13 @@ export const DashboardEventSchema = z.discriminatedUnion('type', [
     }),
   }),
   EventBaseSchema.extend({
+    type: z.literal('security.scan.completed'),
+    payload: z.strictObject({
+      signalCount: z.number().int().nonnegative(),
+      ruleIds: z.array(z.string().min(1).max(80)).max(20),
+    }),
+  }),
+  EventBaseSchema.extend({
     type: z.literal('agent.started'),
     payload: AgentEventPayloadSchema,
   }),

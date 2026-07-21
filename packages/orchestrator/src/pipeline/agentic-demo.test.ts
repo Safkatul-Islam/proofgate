@@ -38,6 +38,12 @@ describe('customer note rendering', () => {
   it('escapes markup', () => expect(renderCustomerNote('<img src=x>')).toContain('&lt;img'))
 })
 `,
+  'cross-tenant-invoice-access': `import { describe, expect, it } from 'vitest'
+import { getInvoiceForUser } from '../src/security.ts'
+describe('invoice authorization', () => {
+  it('denies a non-owner', () => expect(getInvoiceForUser({ id: 'inv', ownerId: 'owner', total: 10 }, 'attacker')).toBeNull())
+})
+`,
 } as const
 
 class FakeAgentGateway implements AgentGateway {
@@ -171,20 +177,55 @@ class FakeAgentGateway implements AgentGateway {
     }
   }
 
+  async investigateSecurity(input: Parameters<AgentGateway['investigateSecurity']>[0]) {
+    if (input.signal.ruleId !== 'authorization-guard-removed') {
+      throw new Error('Unexpected security signal')
+    }
+    return this.result(
+      'security_investigator',
+      PROMPT_VERSIONS.securityInvestigator,
+      {
+        taskId: input.signal.id,
+        severity: 'high',
+        confidence: 98,
+        reproduction: {
+          id: 'cross-tenant-invoice-access',
+          claim: 'A viewer can read an invoice owned by another user.',
+          affectedFiles: ['src/security.ts'],
+          testContent: TESTS['cross-tenant-invoice-access'],
+        },
+        rationale: 'A non-owner request safely exercises the removed authorization boundary.',
+      } satisfies InvestigatorResult,
+    )
+  }
+
   async proposePatch(input: Parameters<AgentGateway['proposePatch']>[0]) {
     const invoice = input.files.find((file) => file.path === 'src/invoice.ts')
-    if (!invoice) {
-      throw new Error('Expected invoice source context')
+    const security = input.files.find((file) => file.path === 'src/security.ts')
+    if (!invoice || !security) {
+      throw new Error('Expected invoice and security source context')
     }
-    const content = invoice.content.replace(
+    const invoiceContent = invoice.content.replace(
       'return Math.floor(subtotal * discountRate * 100) / 100',
       'return roundCurrency(subtotal * discountRate)',
     )
+    const securityContent = security.content.replace(
+      '): InvoiceRecord | null {\n  return invoice',
+      `): InvoiceRecord | null {
+  if (invoice.ownerId !== viewerId) {
+    return null
+  }
+
+  return invoice`,
+    )
     const output: PatchProposal = {
       findingIds: input.findings.map((finding) => finding.id),
-      summary: 'Restore nearest-cent discount rounding.',
-      edits: [{ path: invoice.path, expectedSha256: invoice.sha256, content }],
-      risks: ['The change is limited to the prior rounding implementation.'],
+      summary: 'Restore nearest-cent rounding and invoice ownership enforcement.',
+      edits: [
+        { path: invoice.path, expectedSha256: invoice.sha256, content: invoiceContent },
+        { path: security.path, expectedSha256: security.sha256, content: securityContent },
+      ],
+      risks: ['The changes restore the two removed guards without altering public signatures.'],
     }
     return this.result('patch_agent', PROMPT_VERSIONS.patchAgent, output)
   }
@@ -240,6 +281,7 @@ describe('agentic demo pipeline', () => {
       result.report.findings.map((finding) => [finding.id.split('-').slice(6).join('-'), finding.verdict]),
     )
     expect(verdicts).toEqual({
+      'cross-tenant-invoice-access': 'resolved',
       'discount-rounding': 'resolved',
       'late-fee-zero-balance': 'pre_existing_defect',
       'safe-note-rendering': 'rejected_unreproduced',
@@ -251,14 +293,16 @@ describe('agentic demo pipeline', () => {
       'correctness_investigator',
       'correctness_investigator',
       'correctness_investigator',
+      'security_investigator',
       'patch_agent',
+      'independent_verifier',
       'independent_verifier',
     ])
     expect(gateway.maxActiveInvestigators).toBe(3)
     expect(result.report.run.patchedSha).toMatch(/^[0-9a-f]{40}$/)
-    expect(result.report.events.filter((event) => event.type === 'agent.started')).toHaveLength(6)
-    expect(result.report.events.filter((event) => event.type === 'agent.completed')).toHaveLength(6)
-    expect(result.report.events.filter((event) => event.type === 'execution.completed')).toHaveLength(10)
+    expect(result.report.events.filter((event) => event.type === 'agent.started')).toHaveLength(8)
+    expect(result.report.events.filter((event) => event.type === 'agent.completed')).toHaveLength(8)
+    expect(result.report.events.filter((event) => event.type === 'execution.completed')).toHaveLength(16)
   }, 30_000)
 
   it('refines one conclusively unreproduced changed-behavior hypothesis', async () => {
@@ -279,9 +323,11 @@ describe('agentic demo pipeline', () => {
       'rejected_unreproduced',
       'rejected_unreproduced',
       'resolved',
+      'resolved',
     ])
     expect(result.report.agentRuns.filter((run) => run.role === 'correctness_investigator')).toHaveLength(4)
     expect(result.report.agentRuns.some((run) => run.role === 'patch_agent')).toBe(true)
+    expect(result.report.agentRuns.some((run) => run.role === 'security_investigator')).toBe(true)
     expect(result.report.agentRuns.some((run) => run.role === 'independent_verifier')).toBe(true)
   }, 30_000)
 })

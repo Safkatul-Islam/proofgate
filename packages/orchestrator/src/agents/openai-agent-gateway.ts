@@ -23,11 +23,13 @@ import {
   assertValidP0CChangeMap,
   assertValidP0CInvestigatorResult,
 } from '../pipeline/p0c-output-policy.ts'
+import { assertValidP1SecurityResult } from '../pipeline/p1-security-output-policy.ts'
 import {
   CHANGE_MAPPER_INSTRUCTIONS,
   INVESTIGATOR_INSTRUCTIONS,
   PATCH_AGENT_INSTRUCTIONS,
   PROMPT_VERSIONS,
+  SECURITY_INVESTIGATOR_INSTRUCTIONS,
   VERIFIER_INSTRUCTIONS,
 } from './prompts.ts'
 import { createRepositoryTools } from './repository-tools.ts'
@@ -64,7 +66,7 @@ export class OpenAIAgentGateway implements AgentGateway {
     }
     return await withTrace('proofgate PR verification', async () => await operation(), {
       groupId: runId,
-      metadata: { runId, fixture: 'demo-invoice', milestone: 'P0C' },
+      metadata: { runId, fixture: 'demo-invoice', milestone: 'P1' },
     })
   }
 
@@ -116,6 +118,29 @@ export class OpenAIAgentGateway implements AgentGateway {
     })
   }
 
+  async investigateSecurity(input: Parameters<AgentGateway['investigateSecurity']>[0]) {
+    const relevantDiff = input.context.diff
+      .split(/(?=^diff --git )/m)
+      .filter((section) => section.startsWith('diff --git a/src/security.ts b/src/security.ts'))
+      .join('')
+    const targetFiles = input.context.files.filter((file) =>
+      input.signal.affectedFiles.includes(file.path),
+    )
+    return await this.runStructured({
+      name: `Security Investigator: ${input.signal.id}`,
+      instructions: SECURITY_INVESTIGATOR_INSTRUCTIONS,
+      outputSchema: InvestigatorResultSchema,
+      promptVersion: PROMPT_VERSIONS.securityInvestigator,
+      input: {
+        signal: input.signal,
+        targetFiles,
+        relevantDiff,
+      },
+      tools: [],
+      validateOutput: (output) => assertValidP1SecurityResult(input.signal, output),
+    })
+  }
+
   async proposePatch(input: Parameters<AgentGateway['proposePatch']>[0]) {
     const allowedPaths = new Set(input.files.map((file) => file.path))
     const readFileTool = tool({
@@ -140,7 +165,7 @@ export class OpenAIAgentGateway implements AgentGateway {
         findings: input.findings.map((finding) => ({
           id: finding.id,
           claim: finding.claim,
-          affectedFiles: input.files.map((file) => file.path),
+          affectedFiles: input.affectedFilesByFinding[finding.id] ?? [],
           baseStatus: finding.baseStatus,
           prStatus: finding.prStatus,
         })),

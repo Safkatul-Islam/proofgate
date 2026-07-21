@@ -13,6 +13,7 @@ import {
   type FindingEvidence,
   type InvestigationTask,
   type InvestigatorResult,
+  type SecuritySignal,
   type RevisionRole,
   type ValidatedReproduction,
 } from '@proofgate/contracts'
@@ -41,6 +42,8 @@ import {
   assertValidP0CChangeMap,
   assertValidP0CInvestigatorResult,
 } from './p0c-output-policy.ts'
+import { assertValidP1SecurityResult } from './p1-security-output-policy.ts'
+import { scanSecurityChanges } from '../security/local-security-scanner.ts'
 
 const ManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -59,9 +62,30 @@ const RunIdSchema = z.string().regex(
 
 interface CandidateFinding {
   readonly reproduction: ValidatedReproduction
-  readonly task: InvestigationTask
+  readonly task: InvestigationTask | null
   readonly isRefinement: boolean
   finding: FindingEvidence
+}
+
+function toSecurityReproduction(
+  signal: SecuritySignal,
+  result: InvestigatorResult,
+): ValidatedReproduction {
+  assertValidP1SecurityResult(signal, result)
+  const artifactPath = `.proofgate-reproductions/${result.reproduction.id}.test.ts`
+  return validateReproductionSpec({
+    id: result.reproduction.id,
+    claim: result.reproduction.claim,
+    category: 'security',
+    affectedFiles: result.reproduction.affectedFiles,
+    runner: 'vitest',
+    args: ['run', artifactPath],
+    cwd: '.',
+    files: [{ path: artifactPath, content: result.reproduction.testContent }],
+    expectedOutcome: 'pass',
+    timeoutMs: 10_000,
+    env: { CI: 'true', NO_COLOR: '1', TZ: 'UTC' },
+  })
 }
 
 export interface AgenticDemoOptions {
@@ -497,6 +521,14 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       })
 
       const tasks = mapperResult.output.investigationTasks
+      const securitySignals = scanSecurityChanges(context)
+      if (securitySignals.length !== 1) {
+        throw new Error(`Seeded P1 run expected one local security signal, received ${securitySignals.length}`)
+      }
+      store!.appendEvent(runId, 'security.scan.completed', {
+        signalCount: securitySignals.length,
+        ruleIds: securitySignals.map((signal) => signal.ruleId),
+      })
       const investigatorStarts = new Map<string, StartedAgentRun>()
       const outcomes = await runInvestigators({
         tasks,
@@ -578,8 +610,78 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           },
         })
       }
-      if (candidates.length !== tasks.length) {
-        throw new Error(`Only ${candidates.length} of ${tasks.length} investigators completed`)
+
+      for (const signal of securitySignals) {
+        const securityStarted = startAgentRun({
+          store: store!,
+          runId,
+          role: 'security_investigator',
+          taskId: signal.id,
+          model: options.model,
+          promptVersion: PROMPT_VERSIONS.securityInvestigator,
+          label: signal.title,
+        })
+        try {
+          const securityResult = await options.gateway.investigateSecurity({
+            runId,
+            signal,
+            context,
+            prWorktreeRoot: worktrees!.pr,
+          })
+          const result = securityResult.output
+          if (reproductionIds.has(result.reproduction.id)) {
+            throw new Error(`Security Investigator returned duplicate reproduction ID: ${result.reproduction.id}`)
+          }
+          const reproduction = toSecurityReproduction(signal, result)
+          reproductionIds.add(reproduction.spec.id)
+          completeAgentRun({
+            store: store!,
+            runId,
+            role: 'security_investigator',
+            taskId: signal.id,
+            started: securityStarted,
+            result: securityResult,
+          })
+          store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
+          candidates.push({
+            reproduction,
+            task: null,
+            isRefinement: false,
+            finding: {
+              id: `${runId}-${reproduction.spec.id}`,
+              runId,
+              claim: reproduction.spec.claim,
+              category: 'security',
+              severity: result.severity,
+              confidence: result.confidence,
+              reproductionHash: reproduction.hash,
+              baseStatus: 'not_run',
+              prStatus: 'not_run',
+              patchedStatus: 'not_run',
+              regressionSuiteStatus: 'not_run',
+              verdict: 'inconclusive',
+              patchCommit: null,
+              remainingUncertainty: '',
+            },
+          })
+        } catch (error) {
+          failAgentRun({
+            store: store!,
+            runId,
+            role: 'security_investigator',
+            taskId: signal.id,
+            model: options.model,
+            promptVersion: PROMPT_VERSIONS.securityInvestigator,
+            started: securityStarted,
+            error,
+          })
+          throw error
+        }
+      }
+
+      const expectedCandidateCount = tasks.length + securitySignals.length
+      if (candidates.length !== expectedCandidateCount) {
+        throw new Error(`Only ${candidates.length} of ${expectedCandidateCount} investigators completed`)
       }
       store!.appendEvent(runId, 'investigators.completed', { count: candidates.length })
       store!.appendEvent(runId, 'stage.completed', {
@@ -607,11 +709,12 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       })
 
       const refinementSource = candidates.find((candidate) =>
-        candidate.task.lane === 'changed_behavior' &&
+        candidate.task?.lane === 'changed_behavior' &&
         !candidate.isRefinement &&
         candidate.finding.verdict === 'rejected_unreproduced',
       )
-      if (refinementSource) {
+      const refinementTask = refinementSource?.task
+      if (refinementSource && refinementTask) {
         store!.appendEvent(runId, 'stage.started', {
           stage: 'investigation',
           label: 'Refining the unreproduced changed-behavior hypothesis',
@@ -620,16 +723,16 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           store: store!,
           runId,
           role: 'correctness_investigator',
-          taskId: refinementSource.task.id,
+          taskId: refinementTask.id,
           model: options.model,
           promptVersion: PROMPT_VERSIONS.investigator,
-          label: `${refinementSource.task.title} · bounded refinement`,
+          label: `${refinementTask.title} · bounded refinement`,
         })
         let refinedCandidate: CandidateFinding | null = null
         try {
           const refinedResult = await options.gateway.investigate({
             runId,
-            task: refinementSource.task,
+            task: refinementTask,
             context,
             prWorktreeRoot: worktrees!.pr,
             previousAttempt: {
@@ -644,20 +747,20 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           if (reproductionIds.has(result.reproduction.id)) {
             throw new Error(`Refinement returned duplicate reproduction ID: ${result.reproduction.id}`)
           }
-          const reproduction = toReproduction(refinementSource.task, result)
+          const reproduction = toReproduction(refinementTask, result)
           reproductionIds.add(reproduction.spec.id)
           completeAgentRun({
             store: store!,
             runId,
             role: 'correctness_investigator',
-            taskId: refinementSource.task.id,
+            taskId: refinementTask.id,
             started: refinementStarted,
             result: refinedResult,
           })
           store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
           refinedCandidate = {
             reproduction,
-            task: refinementSource.task,
+            task: refinementTask,
             isRefinement: true,
             finding: {
               id: `${runId}-${reproduction.spec.id}`,
@@ -682,7 +785,7 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
             store: store!,
             runId,
             role: 'correctness_investigator',
-            taskId: refinementSource.task.id,
+            taskId: refinementTask.id,
             model: options.model,
             promptVersion: PROMPT_VERSIONS.investigator,
             started: refinementStarted,
@@ -743,6 +846,12 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           const patchResult = await options.gateway.proposePatch({
             runId,
             findings: confirmed.map((candidate) => candidate.finding),
+            affectedFilesByFinding: Object.fromEntries(
+              confirmed.map((candidate) => [
+                candidate.finding.id,
+                candidate.reproduction.spec.affectedFiles,
+              ]),
+            ),
             files: patchFiles,
             patchedWorktreeRoot: worktrees!.patched,
           })
