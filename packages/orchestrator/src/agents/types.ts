@@ -10,6 +10,7 @@ import type {
   VerificationAssessment,
 } from '@proofgate/contracts'
 import type { PullRequestContext, RepositoryFileContext } from '../context/repository-context.ts'
+import type { InvestigatorPreviousAttempt } from './investigator-context.ts'
 
 export interface AgentCallResult<T> {
   readonly output: T
@@ -42,6 +43,7 @@ export interface AgentGateway {
     readonly task: InvestigationTask
     readonly context: PullRequestContext
     readonly prWorktreeRoot: string
+    readonly previousAttempt?: InvestigatorPreviousAttempt
   }): Promise<AgentCallResult<InvestigatorResult>>
   proposePatch(input: {
     readonly runId: string

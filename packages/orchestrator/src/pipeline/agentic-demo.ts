@@ -59,6 +59,8 @@ const RunIdSchema = z.string().regex(
 
 interface CandidateFinding {
   readonly reproduction: ValidatedReproduction
+  readonly task: InvestigationTask
+  readonly isRefinement: boolean
   finding: FindingEvidence
 }
 
@@ -303,6 +305,47 @@ function appendExecutionEvent(
   })
 }
 
+async function classifyCandidate(options: {
+  readonly candidate: CandidateFinding
+  readonly runner: VitestReproductionRunner
+  readonly store: EvidenceStore
+  readonly runId: string
+  readonly baseRoot: string
+  readonly prRoot: string
+}): Promise<void> {
+  const [baseOutcome, prOutcome] = await Promise.allSettled([
+    options.runner.runReproduction(options.candidate.reproduction, 'base', options.baseRoot),
+    options.runner.runReproduction(options.candidate.reproduction, 'pr', options.prRoot),
+  ])
+  const base = executionFromSettled(
+    baseOutcome,
+    options.candidate.reproduction.hash,
+    'base',
+  )
+  const pr = executionFromSettled(
+    prOutcome,
+    options.candidate.reproduction.hash,
+    'pr',
+  )
+  options.store.recordExecution(options.runId, base)
+  appendExecutionEvent(options.store, options.runId, options.candidate.finding.id, base)
+  options.store.recordExecution(options.runId, pr)
+  appendExecutionEvent(options.store, options.runId, options.candidate.finding.id, pr)
+  const verdict = classifyCausalVerdict({ base: base.status, pr: pr.status })
+  options.candidate.finding = {
+    ...options.candidate.finding,
+    baseStatus: base.status,
+    prStatus: pr.status,
+    verdict,
+    remainingUncertainty: uncertaintyFor(verdict),
+  }
+  options.store.recordFinding(options.candidate.finding)
+  options.store.appendEvent(options.runId, 'finding.classified', {
+    findingId: options.candidate.finding.id,
+    verdict,
+  })
+}
+
 async function runInvestigators(options: {
   readonly tasks: readonly InvestigationTask[]
   readonly concurrency: number
@@ -515,6 +558,8 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
         candidates.push({
           reproduction,
+          task,
+          isRefinement: false,
           finding: {
             id: `${runId}-${reproduction.spec.id}`,
             runId,
@@ -547,34 +592,128 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       })
 
       for (const candidate of candidates) {
-        const [baseOutcome, prOutcome] = await Promise.allSettled([
-          runner.runReproduction(candidate.reproduction, 'base', worktrees!.base),
-          runner.runReproduction(candidate.reproduction, 'pr', worktrees!.pr),
-        ])
-        const base = executionFromSettled(baseOutcome, candidate.reproduction.hash, 'base')
-        const pr = executionFromSettled(prOutcome, candidate.reproduction.hash, 'pr')
-        store!.recordExecution(runId, base)
-        appendExecutionEvent(store!, runId, candidate.finding.id, base)
-        store!.recordExecution(runId, pr)
-        appendExecutionEvent(store!, runId, candidate.finding.id, pr)
-        const verdict = classifyCausalVerdict({ base: base.status, pr: pr.status })
-        candidate.finding = {
-          ...candidate.finding,
-          baseStatus: base.status,
-          prStatus: pr.status,
-          verdict,
-          remainingUncertainty: uncertaintyFor(verdict),
-        }
-        store!.recordFinding(candidate.finding)
-        store!.appendEvent(runId, 'finding.classified', {
-          findingId: candidate.finding.id,
-          verdict,
+        await classifyCandidate({
+          candidate,
+          runner,
+          store: store!,
+          runId,
+          baseRoot: worktrees!.base,
+          prRoot: worktrees!.pr,
         })
       }
       store!.appendEvent(runId, 'stage.completed', {
         stage: 'tribunal',
         label: 'Initial causal verdicts recorded',
       })
+
+      const refinementSource = candidates.find((candidate) =>
+        candidate.task.lane === 'changed_behavior' &&
+        !candidate.isRefinement &&
+        candidate.finding.verdict === 'rejected_unreproduced',
+      )
+      if (refinementSource) {
+        store!.appendEvent(runId, 'stage.started', {
+          stage: 'investigation',
+          label: 'Refining the unreproduced changed-behavior hypothesis',
+        })
+        const refinementStarted = startAgentRun({
+          store: store!,
+          runId,
+          role: 'correctness_investigator',
+          taskId: refinementSource.task.id,
+          model: options.model,
+          promptVersion: PROMPT_VERSIONS.investigator,
+          label: `${refinementSource.task.title} · bounded refinement`,
+        })
+        let refinedCandidate: CandidateFinding | null = null
+        try {
+          const refinedResult = await options.gateway.investigate({
+            runId,
+            task: refinementSource.task,
+            context,
+            prWorktreeRoot: worktrees!.pr,
+            previousAttempt: {
+              reproductionId: refinementSource.reproduction.spec.id,
+              claim: refinementSource.reproduction.spec.claim,
+              testContent: refinementSource.reproduction.spec.files[0]!.content,
+              baseStatus: refinementSource.finding.baseStatus,
+              prStatus: refinementSource.finding.prStatus,
+            },
+          })
+          const result = refinedResult.output
+          if (reproductionIds.has(result.reproduction.id)) {
+            throw new Error(`Refinement returned duplicate reproduction ID: ${result.reproduction.id}`)
+          }
+          const reproduction = toReproduction(refinementSource.task, result)
+          reproductionIds.add(reproduction.spec.id)
+          completeAgentRun({
+            store: store!,
+            runId,
+            role: 'correctness_investigator',
+            taskId: refinementSource.task.id,
+            started: refinementStarted,
+            result: refinedResult,
+          })
+          store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
+          refinedCandidate = {
+            reproduction,
+            task: refinementSource.task,
+            isRefinement: true,
+            finding: {
+              id: `${runId}-${reproduction.spec.id}`,
+              runId,
+              claim: reproduction.spec.claim,
+              category: reproduction.spec.category,
+              severity: result.severity,
+              confidence: result.confidence,
+              reproductionHash: reproduction.hash,
+              baseStatus: 'not_run',
+              prStatus: 'not_run',
+              patchedStatus: 'not_run',
+              regressionSuiteStatus: 'not_run',
+              verdict: 'inconclusive',
+              patchCommit: null,
+              remainingUncertainty: '',
+            },
+          }
+          candidates.push(refinedCandidate)
+        } catch (error) {
+          failAgentRun({
+            store: store!,
+            runId,
+            role: 'correctness_investigator',
+            taskId: refinementSource.task.id,
+            model: options.model,
+            promptVersion: PROMPT_VERSIONS.investigator,
+            started: refinementStarted,
+            error,
+          })
+        }
+        store!.appendEvent(runId, 'stage.completed', {
+          stage: 'investigation',
+          label: refinedCandidate
+            ? 'Bounded changed-behavior refinement ready'
+            : 'Bounded refinement ended without a valid candidate',
+        })
+        if (refinedCandidate) {
+          store!.appendEvent(runId, 'stage.started', {
+            stage: 'tribunal',
+            label: 'Testing the refined reproduction on Base and PR',
+          })
+          await classifyCandidate({
+            candidate: refinedCandidate,
+            runner,
+            store: store!,
+            runId,
+            baseRoot: worktrees!.base,
+            prRoot: worktrees!.pr,
+          })
+          store!.appendEvent(runId, 'stage.completed', {
+            stage: 'tribunal',
+            label: 'Refined causal verdict recorded',
+          })
+        }
+      }
 
       const confirmed = candidates.filter(
         (candidate) => candidate.finding.verdict === 'confirmed_regression',

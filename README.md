@@ -49,6 +49,8 @@ On macOS or Linux, use `cp .env.example .env` and `pnpm demo`. The command seeds
 
 The live path makes real OpenAI API calls and has no mock or prerecorded fallback. Missing credentials are reported honestly in the interface and disable the run action. The dashboard consumes redacted, schema-validated REST responses and an append-only SSE event stream from the local SQLite evidence store. Tracing is enabled for the public seeded fixture by default and can be disabled with `OPENAI_TRACING_ENABLED=false`.
 
+Each investigator receives the task-relevant removed and added diff, so it can challenge an incorrect mapper hypothesis instead of treating it as truth. If the primary changed-behavior reproduction still passes conclusively on the PR, deterministic orchestration permits exactly one bounded refinement with the prior execution evidence. The original rejected candidate remains in the ledger, and the refinement must independently pass the same tribunal before it can reach the Patch Agent.
+
 To run the live agent pipeline without the dashboard, use `pnpm.cmd demo:agentic`. To work on the frontend with hot reload, run `pnpm.cmd dashboard:serve` in one terminal and `pnpm.cmd dashboard:dev` in another.
 
 Model-authored reproductions are schema validated and pass a restrictive TypeScript policy before execution. They run with a minimal environment, fixed Vitest arguments, explicit timeouts, and no model-produced shell command. Candidate patches are hash-bound full-file replacements restricted to confirmed changed TypeScript source files in the disposable patched worktree.

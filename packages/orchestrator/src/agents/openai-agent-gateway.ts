@@ -32,6 +32,7 @@ import {
 } from './prompts.ts'
 import { createRepositoryTools } from './repository-tools.ts'
 import type { AgentCallResult, AgentGateway } from './types.ts'
+import { buildInvestigatorPromptInput } from './investigator-context.ts'
 
 function digest(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex')
@@ -99,17 +100,17 @@ export class OpenAIAgentGateway implements AgentGateway {
       worktreeRoot: input.prWorktreeRoot,
       context: input.context,
     })
-    const relevantPaths = new Set(input.task.targetFiles)
-    if (input.task.lane === 'plausible_safe_helper') {
-      relevantPaths.add('src/sanitize.ts')
-    }
-    const targetFiles = input.context.files.filter((file) => relevantPaths.has(file.path))
+    const promptInput = buildInvestigatorPromptInput({
+      task: input.task,
+      context: input.context,
+      ...(input.previousAttempt ? { previousAttempt: input.previousAttempt } : {}),
+    })
     return await this.runStructured({
       name: `Correctness Investigator: ${input.task.id}`,
       instructions: INVESTIGATOR_INSTRUCTIONS,
       outputSchema: InvestigatorResultSchema,
       promptVersion: PROMPT_VERSIONS.investigator,
-      input: { task: input.task, targetFiles },
+      input: promptInput,
       tools: [...tools],
       validateOutput: (output) => assertValidP0CInvestigatorResult(input.task, output),
     })

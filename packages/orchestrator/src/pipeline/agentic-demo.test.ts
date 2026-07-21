@@ -14,6 +14,12 @@ import { PROMPT_VERSIONS } from '../agents/prompts.ts'
 import { runAgenticDemo } from './agentic-demo.ts'
 
 const TESTS = {
+  'exact-cent-discount': `import { describe, expect, it } from 'vitest'
+import { calculateDiscount } from '../src/invoice.ts'
+describe('exact-cent discount', () => {
+  it('preserves an exact cent result', () => expect(calculateDiscount(1.15, 0.2)).toBe(0.23))
+})
+`,
   'discount-rounding': `import { describe, expect, it } from 'vitest'
 import { calculateDiscount } from '../src/invoice.ts'
 describe('fractional discount rounding', () => {
@@ -36,7 +42,10 @@ describe('customer note rendering', () => {
 
 class FakeAgentGateway implements AgentGateway {
   maxActiveInvestigators = 0
+  changedBehaviorAttempts = 0
   private activeInvestigators = 0
+
+  constructor(private readonly firstChangedAttemptUnreproduced = false) {}
 
   async withWorkflowTrace<T>(_runId: string, operation: () => Promise<T>): Promise<T> {
     return await operation()
@@ -93,6 +102,27 @@ class FakeAgentGateway implements AgentGateway {
     )
     try {
       await new Promise((complete) => setTimeout(complete, 20))
+      if (input.task.lane === 'changed_behavior') {
+        this.changedBehaviorAttempts += 1
+        if (this.firstChangedAttemptUnreproduced && this.changedBehaviorAttempts === 1) {
+          return this.result(
+            'correctness_investigator',
+            PROMPT_VERSIONS.investigator,
+            {
+              taskId: input.task.id,
+              severity: 'medium',
+              confidence: 80,
+              reproduction: {
+                id: 'exact-cent-discount',
+                claim: 'Exact-cent discounts remain stable.',
+                affectedFiles: ['src/invoice.ts'],
+                testContent: TESTS['exact-cent-discount'],
+              },
+              rationale: 'This first boundary does not distinguish the implementations.',
+            } satisfies InvestigatorResult,
+          )
+        }
+      }
       const outputs: Record<string, InvestigatorResult> = {
         'discount-rounding-task': {
           taskId: input.task.id,
@@ -229,5 +259,29 @@ describe('agentic demo pipeline', () => {
     expect(result.report.events.filter((event) => event.type === 'agent.started')).toHaveLength(6)
     expect(result.report.events.filter((event) => event.type === 'agent.completed')).toHaveLength(6)
     expect(result.report.events.filter((event) => event.type === 'execution.completed')).toHaveLength(10)
+  }, 30_000)
+
+  it('refines one conclusively unreproduced changed-behavior hypothesis', async () => {
+    const testRoot = resolve(RUNTIME_ROOT, 'agentic-tests', randomUUID())
+    cleanupPaths.push(testRoot)
+    const gateway = new FakeAgentGateway(true)
+    const result = await runAgenticDemo({
+      gateway,
+      model: 'fake-model',
+      maxConcurrentInvestigators: 3,
+      databasePath: resolve(testRoot, 'evidence.sqlite'),
+    })
+    cleanupPaths.push(dirname(result.reportPath))
+
+    expect(gateway.changedBehaviorAttempts).toBe(2)
+    expect(result.report.findings.map((finding) => finding.verdict).sort()).toEqual([
+      'pre_existing_defect',
+      'rejected_unreproduced',
+      'rejected_unreproduced',
+      'resolved',
+    ])
+    expect(result.report.agentRuns.filter((run) => run.role === 'correctness_investigator')).toHaveLength(4)
+    expect(result.report.agentRuns.some((run) => run.role === 'patch_agent')).toBe(true)
+    expect(result.report.agentRuns.some((run) => run.role === 'independent_verifier')).toBe(true)
   }, 30_000)
 })
