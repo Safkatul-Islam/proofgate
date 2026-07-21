@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { SeveritySchema } from './evidence.ts'
-import { SafeRelativePathSchema } from './reproduction.ts'
+import { SafeRelativePathSchema } from './path.ts'
 
 export const AgentRoleSchema = z.enum([
   'change_mapper',

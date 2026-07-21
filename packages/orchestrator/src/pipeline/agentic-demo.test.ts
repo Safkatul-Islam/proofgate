@@ -194,6 +194,7 @@ afterEach(async () => {
 describe('agentic demo pipeline', () => {
   it('runs mapper, parallel investigators, tribunal, patcher, and verifier end to end', async () => {
     const testRoot = resolve(RUNTIME_ROOT, 'agentic-tests', randomUUID())
+    const runId = `run-${randomUUID()}`
     cleanupPaths.push(testRoot)
     const gateway = new FakeAgentGateway()
     const result = await runAgenticDemo({
@@ -201,6 +202,7 @@ describe('agentic demo pipeline', () => {
       model: 'fake-model',
       maxConcurrentInvestigators: 3,
       databasePath: resolve(testRoot, 'evidence.sqlite'),
+      runId,
     })
     cleanupPaths.push(dirname(result.reportPath))
 
@@ -213,6 +215,7 @@ describe('agentic demo pipeline', () => {
       'safe-note-rendering': 'rejected_unreproduced',
     })
     expect(result.report.releaseDecision?.recommendation).toBe('merge_with_acknowledged_risk')
+    expect(result.report.run.id).toBe(runId)
     expect(result.report.agentRuns.map((run) => run.role)).toEqual([
       'change_mapper',
       'correctness_investigator',
@@ -223,5 +226,8 @@ describe('agentic demo pipeline', () => {
     ])
     expect(gateway.maxActiveInvestigators).toBe(3)
     expect(result.report.run.patchedSha).toMatch(/^[0-9a-f]{40}$/)
+    expect(result.report.events.filter((event) => event.type === 'agent.started')).toHaveLength(6)
+    expect(result.report.events.filter((event) => event.type === 'agent.completed')).toHaveLength(6)
+    expect(result.report.events.filter((event) => event.type === 'execution.completed')).toHaveLength(10)
   }, 30_000)
 })

@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-07-21T01:35:00.000Z",
+  "title": "Design System: Proofgate",
+  "extensions": {
+    "colorMeta": {
+      "canvas-graphite": { "role": "neutral", "displayName": "Canvas Graphite", "canonical": "oklch(15% 0.012 145)", "tonalRamp": ["oklch(15% 0.012 145)", "oklch(25% 0.012 145)", "oklch(35% 0.012 145)", "oklch(45% 0.012 145)", "oklch(58% 0.012 145)", "oklch(70% 0.012 145)", "oklch(83% 0.012 145)", "oklch(95% 0.012 145)"] },
+      "surface-ledger": { "role": "neutral", "displayName": "Ledger Surface", "canonical": "oklch(18% 0.014 145)", "tonalRamp": ["oklch(15% 0.014 145)", "oklch(25% 0.014 145)", "oklch(35% 0.014 145)", "oklch(45% 0.014 145)", "oklch(58% 0.014 145)", "oklch(70% 0.014 145)", "oklch(83% 0.014 145)", "oklch(95% 0.014 145)"] },
+      "proof-moss": { "role": "primary", "displayName": "Proof Moss", "canonical": "oklch(76% 0.13 137)", "tonalRamp": ["oklch(15% 0.13 137)", "oklch(25% 0.13 137)", "oklch(35% 0.13 137)", "oklch(45% 0.13 137)", "oklch(58% 0.13 137)", "oklch(70% 0.13 137)", "oklch(83% 0.13 137)", "oklch(95% 0.13 137)"] },
+      "warning-amber": { "role": "semantic", "displayName": "Warning Amber", "canonical": "oklch(78% 0.13 78)", "tonalRamp": ["oklch(15% 0.13 78)", "oklch(25% 0.13 78)", "oklch(35% 0.13 78)", "oklch(45% 0.13 78)", "oklch(58% 0.13 78)", "oklch(70% 0.13 78)", "oklch(83% 0.13 78)", "oklch(95% 0.13 78)"] },
+      "failure-red": { "role": "semantic", "displayName": "Failure Red", "canonical": "oklch(67% 0.17 28)", "tonalRamp": ["oklch(15% 0.17 28)", "oklch(25% 0.17 28)", "oklch(35% 0.17 28)", "oklch(45% 0.17 28)", "oklch(58% 0.17 28)", "oklch(70% 0.17 28)", "oklch(83% 0.17 28)", "oklch(95% 0.17 28)"] }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Thesis Display", "purpose": "Empty-state thesis only." },
+      "title": { "displayName": "Evidence Title", "purpose": "Panel and inspector headings." },
+      "body": { "displayName": "Technical Body", "purpose": "Evidence explanation and product copy." },
+      "label": { "displayName": "Machine Label", "purpose": "Identifiers, times, paths, and state categories." }
+    },
+    "shadows": [],
+    "motion": [
+      { "name": "state-fast", "value": "140ms ease", "purpose": "Hover and focus state feedback only." },
+      { "name": "live-pulse", "value": "1.8s ease-in-out", "purpose": "Signals an active local run; disabled under reduced motion." }
+    ],
+    "breakpoints": [
+      { "name": "compact-desktop", "value": "1180px" },
+      { "name": "tablet", "value": "860px" },
+      { "name": "mobile", "value": "620px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Run Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single action that begins a real proof-gate run.",
+      "html": "<button class=\"ds-run-button\">Run proof gate</button>",
+      "css": ".ds-run-button { min-height: 44px; padding: 0 16px; border: 1px solid oklch(67% 0.15 137); border-radius: 4px; background: oklch(76% 0.13 137); color: oklch(15% 0.012 145); font: 700 13px system-ui, sans-serif; transition: background-color 140ms ease, transform 140ms ease; } .ds-run-button:hover { background: oklch(82% 0.13 137); transform: translateY(-1px); } .ds-run-button:focus-visible { outline: 2px solid oklch(76% 0.13 137); outline-offset: 3px; }"
+    },
+    {
+      "name": "Evidence Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A flat ledger plane for one coherent body of evidence.",
+      "html": "<section class=\"ds-panel\"><small>EVIDENCE</small><h3>Causal tribunal</h3><p>The same proof, across three realities.</p></section>",
+      "css": ".ds-panel { padding: 12px 16px 16px; border: 1px solid oklch(34% 0.022 145); border-radius: 8px; background: oklch(18% 0.014 145); color: oklch(94% 0.012 125); font-family: system-ui, sans-serif; } .ds-panel small { color: oklch(76% 0.13 137); font: 700 11px SFMono-Regular, Consolas, monospace; letter-spacing: .1em; } .ds-panel h3 { margin: 6px 0; font-size: 18px; } .ds-panel p { margin: 0; color: oklch(70% 0.018 125); font-size: 13px; }"
+    },
+    {
+      "name": "Severity Chip",
+      "kind": "chip",
+      "refersTo": "evidence-chip",
+      "description": "An explicit semantic category that never relies on color alone.",
+      "html": "<span class=\"ds-chip\">HIGH</span>",
+      "css": ".ds-chip { display: inline-flex; padding: 2px 6px; border: 1px solid oklch(67% 0.17 28); border-radius: 2px; background: oklch(27% 0.055 28); color: oklch(83% .08 28); font: 700 9px SFMono-Regular, Consolas, monospace; letter-spacing: .07em; }"
+    },
+    {
+      "name": "Review Field",
+      "kind": "input",
+      "description": "A restrained local decision note field.",
+      "html": "<textarea class=\"ds-field\" placeholder=\"State the reason for this decision…\"></textarea>",
+      "css": ".ds-field { min-height: 72px; padding: 8px 12px; border: 1px solid oklch(34% 0.022 145); border-radius: 4px; background: oklch(15% 0.012 145); color: oklch(94% 0.012 125); font: 13px/1.45 system-ui, sans-serif; } .ds-field:focus-visible { outline: 2px solid oklch(76% 0.13 137); outline-offset: 3px; }"
+    },
+    {
+      "name": "Causal Result Row",
+      "kind": "custom",
+      "description": "The signature aligned Base, PR, Patched, and verdict comparison.",
+      "html": "<div class=\"ds-causal-row\"><strong>Discount rounding regressed</strong><span>Base ✓</span><span>PR ×</span><span>Patched ✓</span><b>resolved →</b></div>",
+      "css": ".ds-causal-row { min-height: 72px; display: grid; grid-template-columns: 2fr repeat(3, 72px) 1fr; align-items: center; gap: 8px; padding: 8px 12px; border: 1px solid oklch(43% 0.032 145); border-radius: 4px; box-shadow: inset 3px 0 0 oklch(76% 0.13 137); background: oklch(21% 0.016 145); color: oklch(94% 0.012 125); font: 13px system-ui, sans-serif; } .ds-causal-row span { color: oklch(70% 0.018 125); text-align: center; } .ds-causal-row b { color: oklch(76% 0.13 137); text-align: right; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Causal Tribunal",
+    "overview": "Proofgate feels like a release review already in progress: forensic, decisive, and calm under pressure. The interface combines a release theater's immediate three-stage comparison with an evidence desk's inspection depth. It is dense because the decisions are technical, but never obscure; a judge should understand why a verdict exists before trusting it.",
+    "keyCharacteristics": ["Causality is visually connected across Base, PR, and Patched.", "Moss is rare and therefore authoritative.", "Evidence density comes from alignment, dividers, and monospace metadata rather than card proliferation.", "Motion is limited to live-state feedback and short control transitions."],
+    "rules": [
+      { "name": "The Restrained Evidence Rule", "body": "Proof Moss occupies less than ten percent of the screen. If moss becomes atmosphere, it has lost its authority.", "section": "colors" },
+      { "name": "The Semantic Pairing Rule", "body": "Color never carries a verdict alone; every state also has text, an icon, or both.", "section": "colors" },
+      { "name": "The Evidence Register Rule", "body": "Use monospace for machine facts, never for prose. Proofgate must not become a neon hacker terminal by typography alone.", "section": "typography" },
+      { "name": "The Flat Ledger Rule", "body": "Every surface is flat at rest. A darker canvas and lighter ledger planes establish hierarchy; diffuse glow and glass blur are forbidden.", "section": "elevation" }
+    ],
+    "dos": ["Do keep Base, PR, and Patched aligned in one causal reading direction.", "Do use Proof Moss only for proof, focus, selection, and the primary action.", "Do preserve 44px controls, visible keyboard focus, reduced motion, and layouts down to 320px.", "Do label local review plainly: no branch is modified and nothing is pushed.", "Do expose uncertainty and execution failure instead of smoothing either into a verdict."],
+    "donts": ["Don't use neon hacker terminals and cyber-security theater.", "Don't create generic card-grid SaaS dashboards; alignment and evidence planes must carry the composition.", "Don't use glassmorphism, purple-blue gradients, or decorative agent animations.", "Don't create chatbot-first interfaces that hide workflow state in prose.", "Don't imply planned agents, fabricated metrics, or GitHub mutations that did not occur.", "Don't use shadows, decorative gradients, or moss as a broad background treatment."]
+  }
+}

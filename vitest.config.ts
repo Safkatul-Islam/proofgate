@@ -5,6 +5,7 @@ export default defineConfig({
     environment: 'node',
     include: [
       'fixtures/demo-template/base/tests/**/*.test.ts',
+      'apps/**/*.test.ts',
       'packages/**/*.test.ts',
       'tools/**/*.test.ts',
     ],

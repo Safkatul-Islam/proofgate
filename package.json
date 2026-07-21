@@ -10,7 +10,10 @@
     "pnpm": "10.33.2"
   },
   "scripts": {
-    "build": "pnpm --filter @proofgate/demo-invoice build",
+    "build": "pnpm --filter @proofgate/demo-invoice build && pnpm --filter @proofgate/dashboard build",
+    "dashboard:dev": "pnpm --filter @proofgate/dashboard dev",
+    "dashboard:serve": "tsx packages/orchestrator/src/cli/serve-dashboard.ts",
+    "demo": "tsx tools/run-demo.ts",
     "demo:agentic": "tsx packages/orchestrator/src/cli/run-agentic-demo.ts",
     "demo:causal": "tsx packages/orchestrator/src/cli/run-causal-demo.ts",
     "lint": "eslint .",

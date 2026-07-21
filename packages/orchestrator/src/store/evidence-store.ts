@@ -4,12 +4,15 @@ import {
   EvidenceEventSchema,
   ExecutionResultSchema,
   FindingEvidenceSchema,
+  HumanReviewRecordSchema,
   ReleaseDecisionSchema,
+  ReproductionSpecSchema,
   RunRecordSchema,
   type AgentRunRecord,
   type EvidenceEvent,
   type ExecutionResult,
   type FindingEvidence,
+  type HumanReviewRecord,
   type ReleaseDecision,
   type ReproductionSpec,
   type RunRecord,
@@ -19,11 +22,19 @@ import { randomUUID } from 'node:crypto'
 
 export interface StoredRunReport {
   readonly run: RunRecord
+  readonly reproductions: readonly StoredReproduction[]
   readonly findings: readonly FindingEvidence[]
   readonly executions: readonly ExecutionResult[]
   readonly events: readonly EvidenceEvent[]
   readonly agentRuns: readonly AgentRunRecord[]
   readonly releaseDecision: ReleaseDecision | null
+  readonly humanReview: HumanReviewRecord | null
+}
+
+export interface StoredReproduction {
+  readonly hash: string
+  readonly spec: ReproductionSpec
+  readonly createdAt: string
 }
 
 interface RunRow {
@@ -53,6 +64,12 @@ interface FindingRow {
   verdict: string
   patch_commit: string | null
   remaining_uncertainty: string
+}
+
+interface ReproductionRow {
+  hash: string
+  spec_json: string
+  created_at: string
 }
 
 interface ExecutionRow {
@@ -99,6 +116,15 @@ interface ReleaseDecisionRow {
   run_id: string
   recommendation: string
   summary: string
+  created_at: string
+}
+
+interface HumanReviewRow {
+  id: string
+  run_id: string
+  decision: string
+  note: string
+  actor: string
   created_at: string
 }
 
@@ -230,6 +256,16 @@ export class EvidenceStore {
           @id, @runId, @role, @taskId, @status, @model, @promptVersion, @inputDigest,
           @outputJson, @usageJson, @retryCount, @error, @startedAt, @finishedAt
         )
+        ON CONFLICT(id) DO UPDATE SET
+          status = excluded.status,
+          model = excluded.model,
+          prompt_version = excluded.prompt_version,
+          input_digest = excluded.input_digest,
+          output_json = excluded.output_json,
+          usage_json = excluded.usage_json,
+          retry_count = excluded.retry_count,
+          error = excluded.error,
+          finished_at = excluded.finished_at
       `)
       .run({
         ...parsed,
@@ -248,6 +284,58 @@ export class EvidenceStore {
       .run(parsed)
   }
 
+  recordHumanReview(review: HumanReviewRecord): void {
+    const parsed = HumanReviewRecordSchema.parse(review)
+    this.database
+      .prepare(`
+        INSERT INTO human_reviews (id, run_id, decision, note, actor, created_at)
+        VALUES (@id, @runId, @decision, @note, @actor, @createdAt)
+      `)
+      .run(parsed)
+  }
+
+  listRuns(limit = 10): readonly RunRecord[] {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+      throw new Error('Run list limit must be an integer from 1 to 20')
+    }
+
+    const rows = this.database
+      .prepare('SELECT * FROM runs ORDER BY started_at DESC, id DESC LIMIT ?')
+      .all(limit) as RunRow[]
+    return rows.map((row) => this.parseRun(row))
+  }
+
+  getEventsAfter(runId: string, sequence: number, limit = 250): readonly EvidenceEvent[] {
+    if (!Number.isInteger(sequence) || sequence < 0) {
+      throw new Error('Event sequence must be a non-negative integer')
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) {
+      throw new Error('Event limit must be an integer from 1 to 500')
+    }
+
+    const rows = this.database
+      .prepare(`
+        SELECT * FROM events
+        WHERE run_id = ? AND sequence > ?
+        ORDER BY sequence
+        LIMIT ?
+      `)
+      .all(runId, sequence, limit) as EventRow[]
+    return rows.map((row) => this.parseEvent(row))
+  }
+
+  getLatestHumanReview(runId: string): HumanReviewRecord | null {
+    const row = this.database
+      .prepare(`
+        SELECT * FROM human_reviews
+        WHERE run_id = ?
+        ORDER BY created_at DESC, id DESC
+        LIMIT 1
+      `)
+      .get(runId) as HumanReviewRow | undefined
+    return row ? this.parseHumanReview(row) : null
+  }
+
   getRunReport(runId: string): StoredRunReport {
     const runRow = this.database.prepare('SELECT * FROM runs WHERE id = ?').get(runId) as
       | RunRow
@@ -259,6 +347,15 @@ export class EvidenceStore {
     const findingRows = this.database
       .prepare('SELECT * FROM findings WHERE run_id = ? ORDER BY id')
       .all(runId) as FindingRow[]
+    const reproductionRows = this.database
+      .prepare(`
+        SELECT DISTINCT reproductions.*
+        FROM reproductions
+        INNER JOIN findings ON findings.reproduction_hash = reproductions.hash
+        WHERE findings.run_id = ?
+        ORDER BY reproductions.created_at, reproductions.hash
+      `)
+      .all(runId) as ReproductionRow[]
     const executionRows = this.database
       .prepare('SELECT * FROM executions WHERE run_id = ? ORDER BY started_at, id')
       .all(runId) as ExecutionRow[]
@@ -271,19 +368,15 @@ export class EvidenceStore {
     const releaseDecisionRow = this.database
       .prepare('SELECT * FROM release_decisions WHERE run_id = ?')
       .get(runId) as ReleaseDecisionRow | undefined
+    const humanReview = this.getLatestHumanReview(runId)
 
     return {
-      run: RunRecordSchema.parse({
-        id: runRow.id,
-        projectName: runRow.project_name,
-        repositoryPath: runRow.repository_path,
-        baseSha: runRow.base_sha,
-        prSha: runRow.pr_sha,
-        patchedSha: runRow.patched_sha,
-        status: runRow.status,
-        startedAt: runRow.started_at,
-        finishedAt: runRow.finished_at,
-      }),
+      run: this.parseRun(runRow),
+      reproductions: reproductionRows.map((row) => ({
+        hash: row.hash,
+        spec: ReproductionSpecSchema.parse(JSON.parse(row.spec_json)),
+        createdAt: row.created_at,
+      })),
       findings: findingRows.map((row) =>
         FindingEvidenceSchema.parse({
           id: row.id,
@@ -318,15 +411,7 @@ export class EvidenceStore {
           failedTests: row.failed_tests,
         }),
       ),
-      events: eventRows.map((row) =>
-        EvidenceEventSchema.parse({
-          sequence: row.sequence,
-          runId: row.run_id,
-          type: row.type,
-          payload: JSON.parse(row.payload_json),
-          createdAt: row.created_at,
-        }),
-      ),
+      events: eventRows.map((row) => this.parseEvent(row)),
       agentRuns: agentRunRows.map((row) => AgentRunRecordSchema.parse({
         id: row.id,
         runId: row.run_id,
@@ -351,13 +436,49 @@ export class EvidenceStore {
             createdAt: releaseDecisionRow.created_at,
           })
         : null,
+      humanReview,
     }
   }
 
+  private parseRun(row: RunRow): RunRecord {
+    return RunRecordSchema.parse({
+      id: row.id,
+      projectName: row.project_name,
+      repositoryPath: row.repository_path,
+      baseSha: row.base_sha,
+      prSha: row.pr_sha,
+      patchedSha: row.patched_sha,
+      status: row.status,
+      startedAt: row.started_at,
+      finishedAt: row.finished_at,
+    })
+  }
+
+  private parseEvent(row: EventRow): EvidenceEvent {
+    return EvidenceEventSchema.parse({
+      sequence: row.sequence,
+      runId: row.run_id,
+      type: row.type,
+      payload: JSON.parse(row.payload_json),
+      createdAt: row.created_at,
+    })
+  }
+
+  private parseHumanReview(row: HumanReviewRow): HumanReviewRecord {
+    return HumanReviewRecordSchema.parse({
+      id: row.id,
+      runId: row.run_id,
+      decision: row.decision,
+      note: row.note,
+      actor: row.actor,
+      createdAt: row.created_at,
+    })
+  }
+
   private migrate(): void {
-    const version = this.database.pragma('user_version', { simple: true }) as number
-    if (version > 2) {
-      throw new Error(`Evidence database version ${version} is newer than supported version 2`)
+    let version = this.database.pragma('user_version', { simple: true }) as number
+    if (version > 3) {
+      throw new Error(`Evidence database version ${version} is newer than supported version 3`)
     }
 
     if (version === 0) {
@@ -449,13 +570,26 @@ export class EvidenceStore {
             created_at TEXT NOT NULL
           );
 
+          CREATE TABLE human_reviews (
+            id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            decision TEXT NOT NULL CHECK (
+              decision IN ('approve_candidate', 'reject_candidate', 'acknowledge_risk')
+            ),
+            note TEXT NOT NULL CHECK (length(note) <= 1000),
+            actor TEXT NOT NULL CHECK (actor = 'local_reviewer'),
+            created_at TEXT NOT NULL
+          );
+
           CREATE INDEX executions_run_idx ON executions(run_id);
           CREATE INDEX findings_run_idx ON findings(run_id);
           CREATE INDEX events_run_idx ON events(run_id, sequence);
           CREATE INDEX agent_runs_run_idx ON agent_runs(run_id, started_at);
+          CREATE INDEX human_reviews_run_idx ON human_reviews(run_id, created_at);
         `)
-        this.database.pragma('user_version = 2')
+        this.database.pragma('user_version = 3')
       })()
+      version = 3
     }
 
     if (version === 1) {
@@ -495,6 +629,27 @@ export class EvidenceStore {
           CREATE INDEX agent_runs_run_idx ON agent_runs(run_id, started_at);
         `)
         this.database.pragma('user_version = 2')
+      })()
+      version = 2
+    }
+
+    if (version === 2) {
+      this.database.transaction(() => {
+        this.database.exec(`
+          CREATE TABLE human_reviews (
+            id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+            decision TEXT NOT NULL CHECK (
+              decision IN ('approve_candidate', 'reject_candidate', 'acknowledge_risk')
+            ),
+            note TEXT NOT NULL CHECK (length(note) <= 1000),
+            actor TEXT NOT NULL CHECK (actor = 'local_reviewer'),
+            created_at TEXT NOT NULL
+          );
+
+          CREATE INDEX human_reviews_run_idx ON human_reviews(run_id, created_at);
+        `)
+        this.database.pragma('user_version = 3')
       })()
     }
   }

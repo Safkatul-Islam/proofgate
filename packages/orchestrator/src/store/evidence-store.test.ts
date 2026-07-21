@@ -94,6 +94,13 @@ describe('evidence store', () => {
       startedAt,
       finishedAt,
     }
+    store.recordAgentRun({
+      ...agentRun,
+      status: 'running',
+      output: null,
+      usage: null,
+      finishedAt: null,
+    })
     store.recordAgentRun(agentRun)
     store.recordReleaseDecision({
       runId: run.id,
@@ -101,6 +108,15 @@ describe('evidence store', () => {
       summary: 'A confirmed regression remains unresolved.',
       createdAt: finishedAt,
     })
+    const review = {
+      id: '11111111-1111-4111-8111-111111111111',
+      runId: run.id,
+      decision: 'reject_candidate' as const,
+      note: "Keep the contributor's branch unchanged.",
+      actor: 'local_reviewer' as const,
+      createdAt: finishedAt,
+    }
+    store.recordHumanReview(review)
     store.appendEvent(run.id, 'run.started', { source: "quoted'value" })
     store.appendEvent(run.id, 'finding.classified', { verdict: finding.verdict })
     store.finishRun(run.id, 'completed', finishedAt)
@@ -108,11 +124,19 @@ describe('evidence store', () => {
     const report = store.getRunReport(run.id)
     expect(report.run.status).toBe('completed')
     expect(report.findings).toEqual([finding])
+    expect(report.reproductions).toEqual([{
+      hash: reproduction.hash,
+      spec: reproduction.spec,
+      createdAt: startedAt,
+    }])
     expect(report.executions).toEqual([execution])
     expect(report.events.map((event) => event.sequence)).toEqual([1, 2])
     expect(report.events[0]?.payload).toEqual({ source: "quoted'value" })
     expect(report.agentRuns).toEqual([agentRun])
     expect(report.releaseDecision?.recommendation).toBe('blocked')
+    expect(report.humanReview).toEqual(review)
+    expect(store.listRuns()).toEqual([report.run])
+    expect(store.getEventsAfter(run.id, 1).map((event) => event.sequence)).toEqual([2])
     store.close()
   })
 })

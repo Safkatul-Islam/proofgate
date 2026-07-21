@@ -2,9 +2,9 @@
 
 proofgate is an evidence-first release gate for pull requests. Its target workflow reproduces alleged regressions on the base revision, the pull-request revision, and an isolated patched revision before presenting a causal verdict to a human reviewer.
 
-This repository is currently implementing milestone **P0C: core agents**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, and persists an audit trail in SQLite.
+This repository has reached milestone **P0D: evidence dashboard**. It seeds a deterministic local Git fixture, creates isolated base/PR/patched worktrees, runs immutable reproductions with timeouts, classifies causal evidence, applies patches only in a disposable worktree, reruns the patched regression suite, persists an audit trail in SQLite, and streams the real run to a local human review dashboard.
 
-The P0C pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Patch Agent, and an Independent Verifier. Deterministic TypeScript owns concurrency, retries, worktrees, reproduction execution, verdicts, and the final release recommendation. The dashboard and GitHub integration are later milestones.
+The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Patch Agent, and an Independent Verifier. Deterministic TypeScript owns concurrency, retries, worktrees, reproduction execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
 
 ## Prerequisites
 
@@ -36,15 +36,26 @@ Each run prints a compact verdict table and writes a JSON report under `.proofga
 
 No environment file or OpenAI API key is required for the scripted causal demo or default test suite. Default tests fake only the model boundary; Git operations, worktrees, reproduction runs, patch application, verifier reruns, and SQLite persistence remain real.
 
-## Live P0C agent demo
+## Live evidence dashboard
 
-Copy `.env.example` to `.env`, add an OpenAI API key, and run:
+Copy `.env.example` to `.env`, add an OpenAI API key, and run the single demo command:
 
 ```powershell
 Copy-Item .env.example .env
-pnpm.cmd demo:agentic
+pnpm.cmd demo
 ```
 
-The live command makes real OpenAI API calls and does not provide a mock or prerecorded fallback. It prints the agent activity, causal verdicts, release recommendation, report path, and SQLite path. Tracing is enabled for the public seeded fixture by default and can be disabled with `OPENAI_TRACING_ENABLED=false`.
+On macOS or Linux, use `cp .env.example .env` and `pnpm demo`. The command seeds the fixture if needed, builds the production dashboard, and serves it at `http://127.0.0.1:4317`. Select **Run proof gate** in the dashboard to begin the live analysis.
+
+The live path makes real OpenAI API calls and has no mock or prerecorded fallback. Missing credentials are reported honestly in the interface and disable the run action. The dashboard consumes redacted, schema-validated REST responses and an append-only SSE event stream from the local SQLite evidence store. Tracing is enabled for the public seeded fixture by default and can be disabled with `OPENAI_TRACING_ENABLED=false`.
+
+To run the live agent pipeline without the dashboard, use `pnpm.cmd demo:agentic`. To work on the frontend with hot reload, run `pnpm.cmd dashboard:serve` in one terminal and `pnpm.cmd dashboard:dev` in another.
 
 Model-authored reproductions are schema validated and pass a restrictive TypeScript policy before execution. They run with a minimal environment, fixed Vitest arguments, explicit timeouts, and no model-produced shell command. Candidate patches are hash-bound full-file replacements restricted to confirmed changed TypeScript source files in the disposable patched worktree.
+
+## Current limitations
+
+- P0D supports the tracked seeded repository and one active local run at a time.
+- Human review is an append-only local record; exporting or pushing a candidate patch is intentionally not implemented.
+- Security Investigator, Browser QA, and GitHub Checks are later milestones and are not represented as active agent lanes.
+- Authentication and hosted multi-user operation are out of scope; the server accepts loopback traffic only.

@@ -1,28 +1,10 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { SafeRelativePathSchema } from './path.ts'
+
+export { SafeRelativePathSchema } from './path.ts'
 
 export const REPRODUCTION_ROOT = '.proofgate-reproductions'
-
-const SAFE_PATH_PATTERN = /^[A-Za-z0-9._/-]+$/
-
-function isSafeRelativePath(value: string): boolean {
-  if (value === '.' || value.startsWith('/') || value.includes('\\')) {
-    return value === '.'
-  }
-
-  if (!SAFE_PATH_PATTERN.test(value)) {
-    return false
-  }
-
-  const segments = value.split('/')
-  return segments.every((segment) => segment !== '' && segment !== '.' && segment !== '..')
-}
-
-export const SafeRelativePathSchema = z
-  .string()
-  .min(1)
-  .max(240)
-  .refine(isSafeRelativePath, 'Path must be a canonical repository-relative path')
 
 export const ReproductionArtifactPathSchema = SafeRelativePathSchema.refine(
   (value) => value.startsWith(`${REPRODUCTION_ROOT}/`) && value.endsWith('.test.ts'),

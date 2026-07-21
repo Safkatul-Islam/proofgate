@@ -53,6 +53,10 @@ const ManifestSchema = z.strictObject({
   changedFiles: z.array(z.string()).min(1),
 })
 
+const RunIdSchema = z.string().regex(
+  /^run-[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+)
+
 interface CandidateFinding {
   readonly reproduction: ValidatedReproduction
   finding: FindingEvidence
@@ -63,6 +67,7 @@ export interface AgenticDemoOptions {
   readonly model: string
   readonly maxConcurrentInvestigators: number
   readonly databasePath?: string
+  readonly runId?: string
 }
 
 export interface AgenticDemoResult {
@@ -122,14 +127,22 @@ function toReproduction(
   })
 }
 
+interface StartedAgentRun {
+  readonly id: string
+  readonly startedAt: string
+  readonly label: string
+}
+
 function agentRecord<T>(
+  id: string,
+  startedAt: string,
   runId: string,
   role: AgentRole,
   taskId: string | null,
   result: AgentCallResult<T>,
 ): AgentRunRecord {
   return {
-    id: randomUUID(),
+    id,
     runId,
     role,
     taskId,
@@ -141,12 +154,13 @@ function agentRecord<T>(
     usage: result.usage,
     retryCount: result.retryCount,
     error: null,
-    startedAt: result.startedAt,
+    startedAt,
     finishedAt: result.finishedAt,
   }
 }
 
 function failedAgentRecord(options: {
+  readonly id: string
   readonly runId: string
   readonly role: AgentRole
   readonly taskId: string | null
@@ -157,7 +171,7 @@ function failedAgentRecord(options: {
 }): AgentRunRecord {
   const finishedAt = new Date().toISOString()
   return {
-    id: randomUUID(),
+    id: options.id,
     runId: options.runId,
     role: options.role,
     taskId: options.taskId,
@@ -172,6 +186,121 @@ function failedAgentRecord(options: {
     startedAt: options.startedAt,
     finishedAt,
   }
+}
+
+function startAgentRun(options: {
+  readonly store: EvidenceStore
+  readonly runId: string
+  readonly role: AgentRole
+  readonly taskId: string | null
+  readonly model: string
+  readonly promptVersion: string
+  readonly label: string
+}): StartedAgentRun {
+  const started = {
+    id: randomUUID(),
+    startedAt: new Date().toISOString(),
+    label: options.label,
+  }
+  options.store.recordAgentRun({
+    id: started.id,
+    runId: options.runId,
+    role: options.role,
+    taskId: options.taskId,
+    status: 'running',
+    model: options.model,
+    promptVersion: options.promptVersion,
+    inputDigest: digest({ role: options.role, taskId: options.taskId }),
+    output: null,
+    usage: null,
+    retryCount: 0,
+    error: null,
+    startedAt: started.startedAt,
+    finishedAt: null,
+  })
+  options.store.appendEvent(options.runId, 'agent.started', {
+    agentRunId: started.id,
+    role: options.role,
+    taskId: options.taskId,
+    label: options.label,
+  })
+  return started
+}
+
+function completeAgentRun<T>(options: {
+  readonly store: EvidenceStore
+  readonly runId: string
+  readonly role: AgentRole
+  readonly taskId: string | null
+  readonly started: StartedAgentRun
+  readonly result: AgentCallResult<T>
+}): void {
+  options.store.recordAgentRun(agentRecord(
+    options.started.id,
+    options.started.startedAt,
+    options.runId,
+    options.role,
+    options.taskId,
+    options.result,
+  ))
+  options.store.appendEvent(options.runId, 'agent.completed', {
+    agentRunId: options.started.id,
+    role: options.role,
+    taskId: options.taskId,
+    label: options.started.label,
+    durationMs: Math.max(
+      0,
+      Date.parse(options.result.finishedAt) - Date.parse(options.started.startedAt),
+    ),
+    retryCount: options.result.retryCount,
+  })
+}
+
+function failAgentRun(options: {
+  readonly store: EvidenceStore
+  readonly runId: string
+  readonly role: AgentRole
+  readonly taskId: string | null
+  readonly model: string
+  readonly promptVersion: string
+  readonly started: StartedAgentRun
+  readonly error: unknown
+}): void {
+  const record = failedAgentRecord({
+    id: options.started.id,
+    runId: options.runId,
+    role: options.role,
+    taskId: options.taskId,
+    model: options.model,
+    promptVersion: options.promptVersion,
+    startedAt: options.started.startedAt,
+    error: options.error,
+  })
+  options.store.recordAgentRun(record)
+  options.store.appendEvent(options.runId, 'agent.failed', {
+    agentRunId: options.started.id,
+    role: options.role,
+    taskId: options.taskId,
+    label: options.started.label,
+    message: (record.error ?? 'Unknown agent error').slice(0, 500),
+  })
+}
+
+function appendExecutionEvent(
+  store: EvidenceStore,
+  runId: string,
+  findingId: string,
+  execution: ExecutionResult,
+): void {
+  store.appendEvent(runId, 'execution.completed', {
+    findingId,
+    reproductionHash: execution.reproductionHash,
+    revision: execution.revision,
+    status: execution.status,
+    durationMs: execution.durationMs,
+    totalTests: execution.totalTests,
+    failedTests: execution.failedTests,
+  })
 }
 
 async function runInvestigators(options: {
@@ -223,7 +352,7 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
     { allowRoot: false },
   )
   await mkdir(dirname(databasePath), { recursive: true })
-  const runId = `run-${randomUUID()}`
+  const runId = RunIdSchema.parse(options.runId ?? `run-${randomUUID()}`)
   const worktreeManager = new WorktreeManager()
   let worktrees: WorktreeSet | undefined
   let store: EvidenceStore | undefined
@@ -258,6 +387,10 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       prSha: worktrees.prSha,
       mode: 'live-agents',
     })
+    store.appendEvent(runId, 'stage.started', {
+      stage: 'context',
+      label: 'Reading the pull request context',
+    })
 
     const context = await buildPullRequestContext({
       repositoryRoot: DEMO_REPOSITORY_ROOT,
@@ -267,10 +400,26 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       changedFiles: manifest.changedFiles,
       supportFiles: P0C_SUPPORT_FILES,
     })
+    store.appendEvent(runId, 'stage.completed', {
+      stage: 'context',
+      label: 'Pull request context ready',
+    })
     const runner = new VitestReproductionRunner(VITEST_CLI_PATH, evidenceRoot)
 
     await options.gateway.withWorkflowTrace(runId, async () => {
-      const mapperStartedAt = new Date().toISOString()
+      store!.appendEvent(runId, 'stage.started', {
+        stage: 'investigation',
+        label: 'Mapping changes and testing hypotheses',
+      })
+      const mapperStarted = startAgentRun({
+        store: store!,
+        runId,
+        role: 'change_mapper',
+        taskId: null,
+        model: options.model,
+        promptVersion: PROMPT_VERSIONS.changeMapper,
+        label: 'Change Mapper',
+      })
       let mapperResult: AgentCallResult<ChangeMap>
       try {
         mapperResult = await options.gateway.mapChanges({
@@ -279,17 +428,25 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           prWorktreeRoot: worktrees!.pr,
         })
         assertValidP0CChangeMap(mapperResult.output, new Set(context.changedFiles))
-        store!.recordAgentRun(agentRecord(runId, 'change_mapper', null, mapperResult))
+        completeAgentRun({
+          store: store!,
+          runId,
+          role: 'change_mapper',
+          taskId: null,
+          started: mapperStarted,
+          result: mapperResult,
+        })
       } catch (error) {
-        store!.recordAgentRun(failedAgentRecord({
+        failAgentRun({
+          store: store!,
           runId,
           role: 'change_mapper',
           taskId: null,
           model: options.model,
           promptVersion: PROMPT_VERSIONS.changeMapper,
-          startedAt: mapperStartedAt,
+          started: mapperStarted,
           error,
-        }))
+        })
         throw error
       }
       store!.appendEvent(runId, 'change_map.completed', {
@@ -297,12 +454,20 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       })
 
       const tasks = mapperResult.output.investigationTasks
-      const investigatorStarts = new Map<string, string>()
+      const investigatorStarts = new Map<string, StartedAgentRun>()
       const outcomes = await runInvestigators({
         tasks,
         concurrency: options.maxConcurrentInvestigators,
         operation: async (task) => {
-          investigatorStarts.set(task.id, new Date().toISOString())
+          investigatorStarts.set(task.id, startAgentRun({
+            store: store!,
+            runId,
+            role: 'correctness_investigator',
+            taskId: task.id,
+            model: options.model,
+            promptVersion: PROMPT_VERSIONS.investigator,
+            label: task.title,
+          }))
           return await options.gateway.investigate({
             runId,
             task,
@@ -316,16 +481,21 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
       const reproductionIds = new Set<string>()
       for (const [index, outcome] of outcomes.entries()) {
         const task = tasks[index]!
+        const investigatorStarted = investigatorStarts.get(task.id)
+        if (!investigatorStarted) {
+          throw new Error(`Investigator start record missing for ${task.id}`)
+        }
         if (outcome.status === 'rejected') {
-          store!.recordAgentRun(failedAgentRecord({
+          failAgentRun({
+            store: store!,
             runId,
             role: 'correctness_investigator',
             taskId: task.id,
             model: options.model,
             promptVersion: PROMPT_VERSIONS.investigator,
-            startedAt: investigatorStarts.get(task.id) ?? new Date().toISOString(),
+            started: investigatorStarted,
             error: outcome.reason,
-          }))
+          })
           continue
         }
         const result = outcome.value.output
@@ -334,7 +504,14 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         }
         reproductionIds.add(result.reproduction.id)
         const reproduction = toReproduction(task, result)
-        store!.recordAgentRun(agentRecord(runId, 'correctness_investigator', task.id, outcome.value))
+        completeAgentRun({
+          store: store!,
+          runId,
+          role: 'correctness_investigator',
+          taskId: task.id,
+          started: investigatorStarted,
+          result: outcome.value,
+        })
         store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
         candidates.push({
           reproduction,
@@ -360,6 +537,14 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         throw new Error(`Only ${candidates.length} of ${tasks.length} investigators completed`)
       }
       store!.appendEvent(runId, 'investigators.completed', { count: candidates.length })
+      store!.appendEvent(runId, 'stage.completed', {
+        stage: 'investigation',
+        label: 'Investigation candidates ready',
+      })
+      store!.appendEvent(runId, 'stage.started', {
+        stage: 'tribunal',
+        label: 'Running the same reproductions on Base and PR',
+      })
 
       for (const candidate of candidates) {
         const [baseOutcome, prOutcome] = await Promise.allSettled([
@@ -369,7 +554,9 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         const base = executionFromSettled(baseOutcome, candidate.reproduction.hash, 'base')
         const pr = executionFromSettled(prOutcome, candidate.reproduction.hash, 'pr')
         store!.recordExecution(runId, base)
+        appendExecutionEvent(store!, runId, candidate.finding.id, base)
         store!.recordExecution(runId, pr)
+        appendExecutionEvent(store!, runId, candidate.finding.id, pr)
         const verdict = classifyCausalVerdict({ base: base.status, pr: pr.status })
         candidate.finding = {
           ...candidate.finding,
@@ -384,16 +571,32 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           verdict,
         })
       }
+      store!.appendEvent(runId, 'stage.completed', {
+        stage: 'tribunal',
+        label: 'Initial causal verdicts recorded',
+      })
 
       const confirmed = candidates.filter(
         (candidate) => candidate.finding.verdict === 'confirmed_regression',
       )
       if (confirmed.length > 0) {
+        store!.appendEvent(runId, 'stage.started', {
+          stage: 'patch',
+          label: 'Generating a bounded candidate patch',
+        })
         const allowedFiles = new Set(
           confirmed.flatMap((candidate) => candidate.reproduction.spec.affectedFiles),
         )
         const patchFiles = context.files.filter((file) => allowedFiles.has(file.path))
-        const patchStartedAt = new Date().toISOString()
+        const patchStarted = startAgentRun({
+          store: store!,
+          runId,
+          role: 'patch_agent',
+          taskId: null,
+          model: options.model,
+          promptVersion: PROMPT_VERSIONS.patchAgent,
+          label: 'Patch Agent',
+        })
         try {
           if (patchFiles.length === 0) {
             throw new Error('No confirmed changed source file is available to the Patch Agent')
@@ -415,12 +618,35 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
             allowedFiles: new Set(patchFiles.map((file) => file.path)),
           })
           store!.setPatchedSha(runId, patchCommit)
-          store!.recordAgentRun(agentRecord(runId, 'patch_agent', null, patchResult))
+          completeAgentRun({
+            store: store!,
+            runId,
+            role: 'patch_agent',
+            taskId: null,
+            started: patchStarted,
+            result: patchResult,
+          })
           store!.appendEvent(runId, 'patch.applied', { patchCommit })
+          store!.appendEvent(runId, 'stage.completed', {
+            stage: 'patch',
+            label: 'Candidate patch committed in its disposable worktree',
+          })
+          store!.appendEvent(runId, 'stage.started', {
+            stage: 'verification',
+            label: 'Independently rerunning causal evidence',
+          })
 
           for (const candidate of confirmed) {
             let verificationExecutions: readonly ExecutionResult[] | undefined
-            const verifierStartedAt = new Date().toISOString()
+            const verifierStarted = startAgentRun({
+              store: store!,
+              runId,
+              role: 'independent_verifier',
+              taskId: candidate.finding.id,
+              model: options.model,
+              promptVersion: PROMPT_VERSIONS.verifier,
+              label: 'Independent Verifier',
+            })
             try {
               const verifierResult = await options.gateway.verify({
                 runId,
@@ -455,6 +681,7 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
               }
               for (const execution of verificationExecutions) {
                 store!.recordExecution(runId, execution)
+                appendExecutionEvent(store!, runId, candidate.finding.id, execution)
               }
               const [base, pr, patched, regression] = verificationExecutions
               const verdict = classifyCausalVerdict({
@@ -475,26 +702,29 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
                   verifierResult.output.remainingUncertainty || uncertaintyFor(verdict),
               }
               store!.recordFinding(candidate.finding)
-              store!.recordAgentRun(agentRecord(
+              completeAgentRun({
+                store: store!,
                 runId,
-                'independent_verifier',
-                candidate.finding.id,
-                verifierResult,
-              ))
+                role: 'independent_verifier',
+                taskId: candidate.finding.id,
+                started: verifierStarted,
+                result: verifierResult,
+              })
               store!.appendEvent(runId, 'finding.verified', {
                 findingId: candidate.finding.id,
                 verdict,
               })
             } catch (error) {
-              store!.recordAgentRun(failedAgentRecord({
+              failAgentRun({
+                store: store!,
                 runId,
                 role: 'independent_verifier',
                 taskId: candidate.finding.id,
                 model: options.model,
                 promptVersion: PROMPT_VERSIONS.verifier,
-                startedAt: verifierStartedAt,
+                started: verifierStarted,
                 error,
-              }))
+              })
               candidate.finding = {
                 ...candidate.finding,
                 verdict: 'inconclusive',
@@ -503,16 +733,21 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
               store!.recordFinding(candidate.finding)
             }
           }
+          store!.appendEvent(runId, 'stage.completed', {
+            stage: 'verification',
+            label: 'Independent verification complete',
+          })
         } catch (error) {
-          store!.recordAgentRun(failedAgentRecord({
+          failAgentRun({
+            store: store!,
             runId,
             role: 'patch_agent',
             taskId: null,
             model: options.model,
             promptVersion: PROMPT_VERSIONS.patchAgent,
-            startedAt: patchStartedAt,
+            started: patchStarted,
             error,
-          }))
+          })
           for (const candidate of confirmed) {
             candidate.finding = {
               ...candidate.finding,
@@ -524,6 +759,10 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         }
       }
 
+      store!.appendEvent(runId, 'stage.started', {
+        stage: 'release',
+        label: 'Applying the deterministic release policy',
+      })
       const verdicts = candidates.map((candidate) => candidate.finding.verdict)
       const recommendation = recommendRelease(verdicts)
       store!.recordReleaseDecision({
@@ -533,10 +772,22 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
         createdAt: new Date().toISOString(),
       })
       store!.appendEvent(runId, 'release.decided', { recommendation })
+      store!.appendEvent(runId, 'stage.completed', {
+        stage: 'release',
+        label: 'Release recommendation ready',
+      })
     })
 
+    store.appendEvent(runId, 'stage.started', {
+      stage: 'cleanup',
+      label: 'Removing disposable worktrees',
+    })
     await worktreeManager.dispose(DEMO_REPOSITORY_ROOT, worktrees)
     disposed = true
+    store.appendEvent(runId, 'stage.completed', {
+      stage: 'cleanup',
+      label: 'Disposable worktrees removed',
+    })
     store.appendEvent(runId, 'run.completed', {})
     store.finishRun(runId, 'completed', new Date().toISOString())
     const report = store.getRunReport(runId)
