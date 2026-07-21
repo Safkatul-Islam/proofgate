@@ -6,6 +6,8 @@ This repository has reached milestone **P2: Browser QA Investigator**. It seeds 
 
 The pipeline uses the OpenAI Agents SDK and GPT-5.6 for a Change Mapper, three bounded parallel Correctness Investigators, a Security Investigator, a Browser QA Investigator, a Patch Agent, and Independent Verifiers. Deterministic TypeScript owns concurrency, retries, local scanners, worktrees, Vitest and Playwright execution, verdicts, SSE delivery, and the final release recommendation. The React/Vite dashboard exposes the Base/PR/Patched causal tribunal, agent activity, browser screenshots, evidence events, and a local-only human decision. It does not modify or push a contributor branch.
 
+New here? **[PIPELINE.md](PIPELINE.md)** walks through a single run stage by stage (with the causal verdict matrix), and **[ARCHITECTURE.md](ARCHITECTURE.md)** explains the system design and module map. Neither requires reading the code.
+
 ## Prerequisites
 
 - Node.js 24.11.0
