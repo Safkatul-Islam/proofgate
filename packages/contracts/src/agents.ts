@@ -18,8 +18,16 @@ export const ChangedComponentSchema = z.strictObject({
   reason: z.string().min(1).max(500),
 })
 
+export const InvestigationLaneSchema = z.enum([
+  'changed_behavior',
+  'adjacent_invariant',
+  'plausible_safe_helper',
+])
+export type InvestigationLane = z.infer<typeof InvestigationLaneSchema>
+
 export const InvestigationTaskSchema = z.strictObject({
   id: z.string().regex(/^[a-z][a-z0-9-]{2,63}$/),
+  lane: InvestigationLaneSchema,
   title: z.string().min(1).max(160),
   hypothesis: z.string().min(1).max(500),
   targetFiles: z.array(SafeRelativePathSchema).min(1).max(4),
@@ -30,7 +38,16 @@ export type InvestigationTask = z.infer<typeof InvestigationTaskSchema>
 export const ChangeMapSchema = z.strictObject({
   summary: z.string().min(1).max(1_000),
   components: z.array(ChangedComponentSchema).min(1).max(12),
-  investigationTasks: z.array(InvestigationTaskSchema).length(3),
+  investigationTasks: z.array(InvestigationTaskSchema).length(3).superRefine((tasks, context) => {
+    for (const lane of InvestigationLaneSchema.options) {
+      if (tasks.filter((task) => task.lane === lane).length !== 1) {
+        context.addIssue({
+          code: 'custom',
+          message: `Exactly one ${lane} task is required`,
+        })
+      }
+    }
+  }),
 })
 export type ChangeMap = z.infer<typeof ChangeMapSchema>
 

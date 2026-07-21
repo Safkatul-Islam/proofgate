@@ -53,6 +53,7 @@ class FakeAgentGateway implements AgentGateway {
       investigationTasks: [
         {
           id: 'discount-rounding-task',
+          lane: 'changed_behavior',
           title: 'Discount rounding',
           hypothesis: 'Fractional discounts are rounded down.',
           targetFiles: ['src/invoice.ts'],
@@ -60,6 +61,7 @@ class FakeAgentGateway implements AgentGateway {
         },
         {
           id: 'late-fee-task',
+          lane: 'adjacent_invariant',
           title: 'Zero-balance late fee',
           hypothesis: 'An adjacent invoice invariant may already be broken.',
           targetFiles: ['src/invoice.ts'],
@@ -67,6 +69,7 @@ class FakeAgentGateway implements AgentGateway {
         },
         {
           id: 'safe-note-task',
+          lane: 'plausible_safe_helper',
           title: 'Customer note escaping',
           hypothesis: 'A plausible HTML handling concern may be safe.',
           targetFiles: ['src/main.ts'],

@@ -2,7 +2,6 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import {
-  ChangeMapSchema,
   ExecutionResultSchema,
   classifyCausalVerdict,
   recommendRelease,
@@ -37,7 +36,10 @@ import { applyModelPatch } from '../patch/model-patch-applier.ts'
 import { VitestReproductionRunner } from '../runner/vitest-runner.ts'
 import { assertContainedPath } from '../runtime/path-policy.ts'
 import { EvidenceStore, type StoredRunReport } from '../store/evidence-store.ts'
-import { assertSafeModelTest } from './reproduction-policy.ts'
+import {
+  assertValidP0CChangeMap,
+  assertValidP0CInvestigatorResult,
+} from './p0c-output-policy.ts'
 
 const ManifestSchema = z.strictObject({
   schemaVersion: z.literal(1),
@@ -98,26 +100,11 @@ function executionFromSettled(
   })
 }
 
-function assertValidChangeMap(changeMap: ChangeMap, changedFiles: ReadonlySet<string>): void {
-  ChangeMapSchema.parse(changeMap)
-  const taskIds = new Set(changeMap.investigationTasks.map((task) => task.id))
-  if (taskIds.size !== changeMap.investigationTasks.length) {
-    throw new Error('Change Mapper returned duplicate task IDs')
-  }
-  for (const component of changeMap.components) {
-    if (!changedFiles.has(component.path)) {
-      throw new Error(`Change Mapper referenced an unchanged component: ${component.path}`)
-    }
-  }
-  for (const task of changeMap.investigationTasks) {
-    if (task.targetFiles.some((path) => !changedFiles.has(path))) {
-      throw new Error(`Change Mapper task ${task.id} targets a file outside the PR diff`)
-    }
-  }
-}
-
-function toReproduction(result: InvestigatorResult): ValidatedReproduction {
-  assertSafeModelTest(result.reproduction.testContent)
+function toReproduction(
+  task: InvestigationTask,
+  result: InvestigatorResult,
+): ValidatedReproduction {
+  assertValidP0CInvestigatorResult(task, result)
   const artifactPath = `.proofgate-reproductions/${result.reproduction.id}.test.ts`
   return validateReproductionSpec({
     id: result.reproduction.id,
@@ -289,7 +276,7 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           context,
           prWorktreeRoot: worktrees!.pr,
         })
-        assertValidChangeMap(mapperResult.output, new Set(context.changedFiles))
+        assertValidP0CChangeMap(mapperResult.output, new Set(context.changedFiles))
         store!.recordAgentRun(agentRecord(runId, 'change_mapper', null, mapperResult))
       } catch (error) {
         store!.recordAgentRun(failedAgentRecord({
@@ -340,14 +327,11 @@ export async function runAgenticDemo(options: AgenticDemoOptions): Promise<Agent
           continue
         }
         const result = outcome.value.output
-        if (result.taskId !== task.id) {
-          throw new Error(`Investigator ${task.id} returned output for ${result.taskId}`)
-        }
         if (reproductionIds.has(result.reproduction.id)) {
           throw new Error(`Investigators returned duplicate reproduction ID: ${result.reproduction.id}`)
         }
         reproductionIds.add(result.reproduction.id)
-        const reproduction = toReproduction(result)
+        const reproduction = toReproduction(task, result)
         store!.recordAgentRun(agentRecord(runId, 'correctness_investigator', task.id, outcome.value))
         store!.recordReproduction(reproduction.hash, reproduction.spec, new Date().toISOString())
         candidates.push({

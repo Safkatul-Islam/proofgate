@@ -18,7 +18,10 @@ const BLOCKED_IDENTIFIERS = new Set([
 ])
 const BLOCKED_PROPERTIES = new Set(['__proto__', 'constructor', 'prototype'])
 
-export function assertSafeModelTest(content: string): void {
+export function assertSafeModelTest(
+  content: string,
+  options: { readonly requiredProductImport?: string } = {},
+): void {
   if (Buffer.byteLength(content, 'utf8') > MAX_MODEL_TEST_BYTES) {
     throw new Error(`Model reproduction exceeds ${MAX_MODEL_TEST_BYTES} bytes`)
   }
@@ -40,6 +43,7 @@ export function assertSafeModelTest(content: string): void {
 
   let hasVitestImport = false
   let hasProductImport = false
+  const productImports = new Set<string>()
   const visit = (node: ts.Node): void => {
     if (ts.isImportDeclaration(node)) {
       const moduleName = ts.isStringLiteral(node.moduleSpecifier)
@@ -49,6 +53,7 @@ export function assertSafeModelTest(content: string): void {
         hasVitestImport = true
       } else if (PRODUCT_IMPORT_PATTERN.test(moduleName) && !moduleName.includes('..', 3)) {
         hasProductImport = true
+        productImports.add(moduleName)
       } else {
         throw new Error(`Model reproduction imports a disallowed module: ${moduleName || '<dynamic>'}`)
       }
@@ -79,5 +84,11 @@ export function assertSafeModelTest(content: string): void {
 
   if (!hasVitestImport || !hasProductImport) {
     throw new Error('Model reproduction must import Vitest and repository product code')
+  }
+  if (
+    options.requiredProductImport !== undefined &&
+    !productImports.has(options.requiredProductImport)
+  ) {
+    throw new Error(`Model reproduction must import ${options.requiredProductImport}`)
   }
 }

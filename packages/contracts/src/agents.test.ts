@@ -7,9 +7,39 @@ import {
 } from './index.ts'
 
 describe('agent contracts', () => {
+  it('requires exactly one task for each P0C investigation lane', () => {
+    const task = {
+      id: 'discount-rounding',
+      lane: 'changed_behavior',
+      title: 'Discount rounding',
+      hypothesis: 'Fractional discounts are rounded down.',
+      targetFiles: ['src/invoice.ts'],
+      priority: 'high',
+    }
+    const valid = {
+      summary: 'Three bounded lanes.',
+      components: [{ path: 'src/invoice.ts', reason: 'Calculation changed.' }],
+      investigationTasks: [
+        { ...task, lane: 'changed_behavior' },
+        { ...task, id: 'adjacent-check', lane: 'adjacent_invariant' },
+        { ...task, id: 'safe-helper-check', lane: 'plausible_safe_helper' },
+      ],
+    }
+
+    expect(() => ChangeMapSchema.parse(valid)).not.toThrow()
+    expect(() => ChangeMapSchema.parse({
+      ...valid,
+      investigationTasks: valid.investigationTasks.map((entry) => ({
+        ...entry,
+        lane: 'changed_behavior',
+      })),
+    })).toThrow()
+  })
+
   it('requires exactly three mapper-generated investigation tasks', () => {
     const task = {
       id: 'discount-rounding',
+      lane: 'changed_behavior',
       title: 'Discount rounding',
       hypothesis: 'Fractional discounts are rounded down.',
       targetFiles: ['src/invoice.ts'],

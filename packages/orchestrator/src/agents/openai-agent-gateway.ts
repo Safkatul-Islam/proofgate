@@ -20,6 +20,10 @@ import { z } from 'zod'
 import type { AgentRuntimeConfig } from '../config/agent-config.ts'
 import { readBoundedRepositoryFile } from '../context/repository-context.ts'
 import {
+  assertValidP0CChangeMap,
+  assertValidP0CInvestigatorResult,
+} from '../pipeline/p0c-output-policy.ts'
+import {
   CHANGE_MAPPER_INSTRUCTIONS,
   INVESTIGATOR_INSTRUCTIONS,
   PATCH_AGENT_INSTRUCTIONS,
@@ -80,6 +84,8 @@ export class OpenAIAgentGateway implements AgentGateway {
         diff: input.context.diff,
       },
       tools: [...tools],
+      validateOutput: (output) =>
+        assertValidP0CChangeMap(output, new Set(input.context.changedFiles)),
     })
   }
 
@@ -96,6 +102,7 @@ export class OpenAIAgentGateway implements AgentGateway {
       promptVersion: PROMPT_VERSIONS.investigator,
       input: { task: input.task, targetFiles },
       tools: [...tools],
+      validateOutput: (output) => assertValidP0CInvestigatorResult(input.task, output),
     })
   }
 
@@ -173,6 +180,7 @@ export class OpenAIAgentGateway implements AgentGateway {
     readonly promptVersion: string
     readonly input: unknown
     readonly tools: Tool[]
+    readonly validateOutput?: (output: z.infer<TSchema>) => void
   }): Promise<AgentCallResult<z.infer<TSchema>>> {
     const startedAt = new Date().toISOString()
     const inputDigest = digest(options.input)
@@ -195,6 +203,7 @@ export class OpenAIAgentGateway implements AgentGateway {
           signal: controller.signal,
         })
         const output = options.outputSchema.parse(result.finalOutput)
+        options.validateOutput?.(output)
         const usage = AgentUsageSchema.parse({
           requests: result.runContext.usage.requests,
           inputTokens: result.runContext.usage.inputTokens,
